@@ -488,7 +488,30 @@ def _find_existing_episodes(
         sql += " AND season=? AND episode=?"
         params.extend([season, episode])
     sql += " ORDER BY version DESC, id DESC"
-    return query_all(sql, tuple(params))
+    rows = query_all(sql, tuple(params))
+    if not rows:
+        return rows
+    # 已整理记录的目标文件可能被外部删除；只按数据库状态判重会把新转存的同一集
+    # 误判为重复。这里校验目标文件是否真实存在，丢失的记录不再阻挡新集。
+    library = query_one("SELECT source_id FROM libraries WHERE id=?", (library_id,))
+    source_row = (
+        query_one("SELECT * FROM sources WHERE id=?", (library["source_id"],))
+        if library
+        else None
+    )
+    if not source_row:
+        return rows
+    try:
+        source = build_source(source_row)
+        return [
+            row
+            for row in rows
+            if not (row.get("target_path") or "")
+            or source.exists(norm(str(row["target_path"])))
+        ]
+    except SourceError:
+        # 文件源临时不可用时保持原行为，不误放行重复。
+        return rows
 
 
 def _wait_destination(

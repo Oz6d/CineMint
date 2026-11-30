@@ -6,7 +6,7 @@ from pathlib import Path
 
 APP_NAME = "CineMint"
 APP_NAME_ZH = "影序"
-VERSION = "0.5.23"
+VERSION = "0.5.24"
 
 
 def _env_bool(name: str, default: bool = False) -> bool:

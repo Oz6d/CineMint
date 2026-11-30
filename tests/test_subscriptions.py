@@ -315,6 +315,25 @@ def main() -> int:
         )
         expect("run3 duplicate entry status", duplicate_entry["status"], "duplicate")
 
+        # 回归：已整理记录的目标文件被外部删除后，不再阻挡新转存的同一集。
+        e03_item = query_one(
+            "SELECT * FROM items WHERE library_id=? AND file_name=?",
+            (library_id, e03),
+        )
+        expect("e03 item exists", e03_item is not None, True)
+        e03_target = media / e03_item["target_path"]
+        expect("e03 target existed before delete", e03_target.exists(), True)
+        e03_target.unlink()
+        expect(
+            "missing target not treated as existing",
+            subscriptions._find_existing_episodes(
+                library_id, e03_item, ("tv:12345", 1, 3)
+            ),
+            [],
+        )
+        # 复原（后续 V2 替换测试仍需要该文件）。
+        e03_target.write_bytes(b"content:f4")
+
         # ---------- 第四次：V2 替换已整理的同一集 ----------
         sent.clear()
         server.state.add_file(e02_v2, parent=season_fid, fid="f6")

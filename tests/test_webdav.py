@@ -325,6 +325,22 @@ def main() -> int:
     )
     sim.client.close()
 
+    # 回归：115 异步 MOVE（目标尚未落盘 + 源因旧缓存仍可见）时绝不删源，
+    # 否则 DELETE 会与异步移动竞争，把文件送进回收站导致两边都丢。
+    class AsyncMoveSim(MoveSim):
+        def _move_once(self, source: str, target: str) -> None:
+            # 模拟服务端返回成功但目标没写、源也没删
+            self.calls.append((source, target))
+
+    sim = AsyncMoveSim()
+    sim.files = {"待整理/a.mkv"}
+    check_count(
+        "目标未落盘时不删源",
+        (error_message(lambda: sim.move("待整理/a.mkv", "library/电影/b.mkv")), sim.files),
+        ("<no error>", {"待整理/a.mkv"}),
+    )
+    sim.client.close()
+
     # 同目录改名 + 源未删：补删后只留改名后的目标
     sim = MoveSim()
     sim.files = {"待整理/a.mkv"}

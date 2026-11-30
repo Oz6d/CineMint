@@ -637,8 +637,9 @@ class Organizer:
 
         removed_dirs: list[str] = []
         if self.naming.get("cleanup_empty_dirs") and self.source_root:
-            cleanup_targets = set(moved_paths)
-            cleanup_targets.add(norm(source_path))
+            # 传 {源: 目标} 映射，让清理函数确认文件已在目标落盘后才删空目录。
+            cleanup_targets = dict(moved_paths)
+            cleanup_targets.setdefault(norm(source_path), norm(target_path))
             removed_dirs, cleanup_warnings = remove_empty_source_dirs(
                 self.source,
                 cleanup_targets,
@@ -687,6 +688,14 @@ def remove_empty_source_dirs(
     target = norm(target_root)
     guarded_target = target if target and _is_within(target, root) else ""
 
+    # 网盘 MOVE 可能异步：返回成功时目标尚未真正落盘。此时源目录会被
+    # （旧缓存）误判为空并删除，而 115 的删除会把正在移动的文件一起
+    # 送进回收站，导致源和目标同时丢失。删除目录前先确认被移动的文件
+    # 全部在目标真实可见；确认失败就整个跳过清理，绝不冒险删目录。
+    moved_map: dict[str, str] = {}
+    if isinstance(moved_paths, dict):
+        moved_map = {norm(k): norm(v) for k, v in moved_paths.items()}
+
     candidates: set[str] = set()
     for moved in moved_paths:
         current = parent_of(norm(moved))
@@ -700,6 +709,14 @@ def remove_empty_source_dirs(
 
     removed: list[str] = []
     warnings: list[str] = []
+    if moved_map:
+        for _ in range(6):
+            missing = [dst for dst in moved_map.values() if not source.exists(dst)]
+            if not missing:
+                break
+            time.sleep(1.0)
+        else:
+            return removed, warnings
     for directory in sorted(candidates, key=lambda item: (item.count("/"), item), reverse=True):
         try:
             refreshed = _best_effort_refresh(refresh, directory)

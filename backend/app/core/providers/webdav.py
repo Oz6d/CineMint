@@ -213,17 +213,39 @@ class WebDavFileSource(FileSource):
             f"移动失败 {source}: HTTP {response.status_code}{_status_suffix(response.status_code)}"
         )
 
-    def _cleanup_source_leftover(self, source: str) -> None:
+    def _cleanup_source_leftover(
+        self, source: str, target: str = "", source_size: int | None = None
+    ) -> None:
         """移动成功后补删源残留。
 
         OpenList 对 115 等驱动的 MOVE 可能「目标已就位、源文件未删」
-        （网盘侧复制成功但删除被静默吞掉）。这里确认源仍在时先补删一次，
-        再短暂等待确认；删除失败不影响整理结果——残留副本由扫描的
-        「移动残留清理」兜底（源文件与整理成品大小一致时自动清理）。
+        （网盘侧复制成功但删除被静默吞掉）。但 115 的 MOVE 是异步的：
+        MOVE 返回 201 时目标可能还没真正落盘、源可能还没删。若此时因为
+        旧缓存看到源仍存在就 DELETE，DELETE 会与 MOVE 的异步落盘竞争，
+        导致文件被送进回收站、源和目标同时丢失。
+
+        因此删除前必须：① 目标文件确实存在；② 大小与源一致（若已知）；
+        ③ 目标稳定可见后再判断源是否真为残留。任一不满足则不删除。
         """
+        # 目标未确认就位时绝不删源。
+        if not target:
+            return
+        for _ in range(6):
+            try:
+                info = self.stat(target)
+            except Exception:
+                info = None
+            if info and not info.is_dir:
+                if source_size is None or info.size == source_size:
+                    break
+            elif self.exists(target):
+                # 文件源不提供 stat 时，至少确认目标存在。
+                break
+            time.sleep(1.0)
+        else:
+            return
         if not self.exists(source):
             return
-        # 目录缓存可能滞后：先等一拍再确认一次，避免误删刚被移走的"源路径"。
         time.sleep(1.0)
         if not self.exists(source):
             return
@@ -244,6 +266,8 @@ class WebDavFileSource(FileSource):
         source_dir = posixpath.dirname(source)
         source_name = posixpath.basename(source)
         target_name = posixpath.basename(target)
+        source_info = self.stat(source)
+        source_size = source_info.size if source_info and not source_info.is_dir else None
         staged = source
         if source_name != target_name:
             # 先在同目录改名，再跨目录移动。OpenList + 夸克等驱动跨目录 MOVE 时
@@ -259,7 +283,7 @@ class WebDavFileSource(FileSource):
                     pass
                 # 上一次尝试已全部完成
                 elif self.exists(target) and not source_present:
-                    self._cleanup_source_leftover(source)
+                    self._cleanup_source_leftover(source, target, source_size)
                     return
                 else:
                     raise
@@ -268,16 +292,16 @@ class WebDavFileSource(FileSource):
         # 否则 OpenList 会返回 403（Destination 与源路径相同），任务会误报失败，
         # 随后又把刚改好的文件恢复成原名。跨目录移动才需要第二步。
         if staged == target:
-            self._cleanup_source_leftover(source)
+            self._cleanup_source_leftover(source, target, source_size)
             return
         try:
             self._move_once(staged, target)
         except SourceError as exc:
             # 服务端可能已完成移动但返回了错误状态
             if not self.exists(staged) and self.exists(target):
-                self._cleanup_source_leftover(staged)
+                self._cleanup_source_leftover(staged, target, source_size)
                 if staged != source:
-                    self._cleanup_source_leftover(source)
+                    self._cleanup_source_leftover(source, target, source_size)
                 return
             if staged != source:
                 # 尽量恢复源文件名，方便用户直接重试
@@ -290,9 +314,9 @@ class WebDavFileSource(FileSource):
             raise
         # 改名路径下 staged 与 source 是两个路径，两处都可能留下复制残留；
         # 目标文件（target）绝不在清理范围内。
-        self._cleanup_source_leftover(staged)
+        self._cleanup_source_leftover(staged, target, source_size)
         if staged != source:
-            self._cleanup_source_leftover(source)
+            self._cleanup_source_leftover(source, target, source_size)
 
     def delete(self, path: str) -> None:
         response = self.client.delete(self._url(path))

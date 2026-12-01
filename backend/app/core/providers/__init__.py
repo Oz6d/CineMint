@@ -34,7 +34,18 @@ def build_source(source: dict[str, Any]) -> FileSource:
     if source_type == "local":
         return LocalFileSource(config)
     if source_type == "webdav":
-        return WebDavFileSource(config)
+        def _refresh_dir(path: str) -> str:
+            # 延迟导入避免 providers ↔ openlist 循环依赖
+            from ..openlist import NotOpenList, OpenListError, refresh_directory
+
+            try:
+                return "ok" if refresh_directory(source, path) else "skip"
+            except NotOpenList:
+                return "skip"
+            except OpenListError:
+                return "fail"
+
+        return WebDavFileSource(config, refresh_dir=_refresh_dir)
     if source_type == "smb":
         return SmbFileSource(config)
     raise SourceError(f"未知的文件源类型: {source_type}")

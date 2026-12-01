@@ -26,6 +26,7 @@ from ..core.spec_tags import (
     FIELD_LABELS,
     apply_item_specs,
     apply_spec_tags,
+    classify_spec,
     dump_spec_tags,
     load_spec_tags,
     merge_specs,
@@ -259,7 +260,7 @@ def save_item_specs(body: ItemSpecBody):
     if not rows:
         raise HTTPException(status_code=404, detail="没有找到要添加规格的文件")
     mode = (body.mode or "append").strip().lower()
-    if mode not in {"append", "replace", "clear"}:
+    if mode not in {"append", "replace", "clear", "remove"}:
         raise HTTPException(status_code=400, detail="不支持的规格操作")
     incoming = split_spec_input(body.specs)
     if mode != "clear" and not incoming:
@@ -274,7 +275,16 @@ def save_item_specs(body: ItemSpecBody):
         )
         row["spec_tags"] = dump_spec_tags(specs) or None
         updated.append(_spec_item_view(row, naming, specs))
-    detail = spec_mapping(incoming)[1] if mode != "clear" else []
+    detail = spec_mapping(incoming)[1] if mode not in {"clear", "remove"} else [
+        {
+            "text": item,
+            "field": classify_spec(item),
+            "label": FIELD_LABELS.get(classify_spec(item), classify_spec(item)),
+            "status": "removed",
+            "reason": "",
+        }
+        for item in incoming
+    ]
     return {
         "updated": len(updated),
         "items": updated,

@@ -168,13 +168,20 @@ def spec_mapping(specs: Iterable[str]) -> tuple[dict[str, str], list[dict[str, s
 
 
 def merge_specs(existing: Iterable[str], added: Iterable[str], mode: str = "append") -> list[str]:
-    """合并已有规格与新输入的规格。mode=replace 时整体覆盖，clear 时清空。"""
+    """合并已有规格与新输入的规格。
+
+    append：追加；replace：整体覆盖；clear：清空；remove：只移除输入的规格，
+    保留每个条目自己已有的其他规格（多选时不会把某个文件没有的规格补上去）。
+    """
     if mode == "clear":
         return []
-    added_list = split_spec_input(list(added))
+    result = split_spec_input(existing)
+    added_list = split_spec_input(added)
     if mode == "replace":
         return added_list[:MAX_SPECS]
-    result = split_spec_input(list(existing))
+    if mode == "remove":
+        remove_keys = {item.casefold() for item in added_list}
+        return [item for item in result if item.casefold() not in remove_keys]
     seen = {item.casefold() for item in result}
     for item in added_list:
         if item.casefold() in seen:

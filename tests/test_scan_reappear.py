@@ -27,6 +27,7 @@ os.environ["CINEMINT_DEMO"] = "false"
 os.environ["CINEMINT_ADMIN_PASSWORD"] = "cinemint"
 
 from app.core import pipeline  # noqa: E402
+from app.core.openlist import OpenListError  # noqa: E402
 from app.core.naming import DEFAULT_NAMING, DEFAULT_SCRAPE  # noqa: E402
 from app.db import dumps, execute, init_db, now, query_one, set_setting  # noqa: E402
 
@@ -162,6 +163,24 @@ def main() -> int:
     expect("new version restores matched", row["status"], "matched")
     expect("new version clears target", row["target_path"], None)
     expect("new version keeps source", media_file.exists(), True)
+
+    # ---- 目录缓存刷新失败时，不按旧缓存删除残留源文件 ----
+    media_file.write_bytes(b"video")
+    insert_item(manual=1, with_match=True)
+    target_file.write_bytes(b"video")
+    original_refresh = pipeline.refresh_directory
+
+    def _failing_refresh(source_row, path):
+        raise OpenListError("模拟刷新失败")
+
+    pipeline.refresh_directory = _failing_refresh
+    try:
+        pipeline.scan_library(library_id)
+    finally:
+        pipeline.refresh_directory = original_refresh
+    rows = query_one("SELECT * FROM items WHERE library_id=?", (library_id,))
+    expect("refresh failure keeps organized", rows["status"], "organized")
+    expect("refresh failure keeps source", media_file.exists(), True)
 
     print(f"{passed}/{total} passed")
     return 0 if passed == total else 1

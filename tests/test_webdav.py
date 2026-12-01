@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
+from app.core.providers import build_source  # noqa: E402
 from app.core.providers.base import SourceError  # noqa: E402
 from app.core.providers.base import norm  # noqa: E402
 from app.core.providers.webdav import WebDavFileSource  # noqa: E402
@@ -119,6 +120,7 @@ class MoveSim(WebDavFileSource):
         self.move_then_error: set[str] = set()
         # 模拟 OpenList + 115 的「MOVE 返回成功但源文件未删」
         self.copy_without_delete = False
+        self.deletes: list[str] = []
 
     def mkdir(self, path: str) -> None:
         return
@@ -127,6 +129,7 @@ class MoveSim(WebDavFileSource):
         return norm(path) in self.files
 
     def delete(self, path: str) -> None:
+        self.deletes.append(norm(path))
         self.files.discard(norm(path))
 
     def _move_once(self, source: str, target: str) -> None:
@@ -325,6 +328,46 @@ def main() -> int:
     )
     sim.client.close()
 
+    # OpenList 缓存刷新失败时绝不删旧路径（旧路径可能指向刚移过去的目标）
+    sim = MoveSim()
+    sim.files = {"待整理/a.mkv"}
+    sim.copy_without_delete = True
+    sim.refresh_dir = lambda path: "fail"
+    check_count(
+        "刷新失败时不删旧路径",
+        (
+            error_message(lambda: sim.move("待整理/a.mkv", "library/电影/a.mkv")),
+            sim.files,
+            sim.deletes,
+        ),
+        ("<no error>", {"待整理/a.mkv", "library/电影/a.mkv"}, []),
+    )
+    sim.client.close()
+
+    # 刷新后旧路径消失（旧缓存失效）：即使之前看起来有残留也不发出 DELETE
+    sim = MoveSim()
+    sim.files = {"待整理/a.mkv"}
+    sim.copy_without_delete = True
+    refreshed: list[str] = []
+
+    def _refresh(path: str) -> str:
+        refreshed.append(path)
+        sim.files.discard(norm("待整理/a.mkv"))
+        return "ok"
+
+    sim.refresh_dir = _refresh
+    check_count(
+        "刷新后旧路径消失不删",
+        (
+            error_message(lambda: sim.move("待整理/a.mkv", "library/电影/a.mkv")),
+            sim.files,
+            sim.deletes,
+        ),
+        ("<no error>", {"library/电影/a.mkv"}, []),
+    )
+    check_count("刷新使用源目录", refreshed[:1], ["待整理"])
+    sim.client.close()
+
     # 回归：115 异步 MOVE（目标尚未落盘 + 源因旧缓存仍可见）时绝不删源，
     # 否则 DELETE 会与异步移动竞争，把文件送进回收站导致两边都丢。
     class AsyncMoveSim(MoveSim):
@@ -351,6 +394,14 @@ def main() -> int:
         ("<no error>", {"待整理/b.mkv"}),
     )
     sim.client.close()
+
+    wired = build_source({"type": "webdav", "config": {"url": "http://example.invalid/dav"}})
+    check_count(
+        "build_source 注入刷新回调",
+        callable(getattr(wired, "refresh_dir", None)),
+        True,
+    )
+    wired.client.close()
 
     server.shutdown()
     print(f"{passed}/{total} cases passed")

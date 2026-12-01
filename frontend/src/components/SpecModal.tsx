@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Tag, Trash2 } from "lucide-react";
+import { Tag, Trash2, X } from "lucide-react";
 import { api } from "../lib/api";
 import { useToast } from "../lib/toast";
 import { Badge, Button, Field, Input, Modal } from "./ui";
@@ -54,6 +54,20 @@ const QUICK_SPECS = [
   "国语",
 ];
 
+function collectSavedSpecs(rows: SpecItemView[]): string[] {
+  const union: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rows) {
+    for (const spec of item.spec_tags || []) {
+      const key = spec.toLocaleLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      union.push(spec);
+    }
+  }
+  return union;
+}
+
 /**
  * 添加规格：把 1080p / AAC / WEBRip / BDrip / DV / DC 这类标签补进整理后的文件名。
  * 影序会判断每个规格属于哪类附加信息，并按影视库设置里的附加信息顺序拼接。
@@ -98,19 +112,7 @@ export function SpecModal({
         });
         if (alive && seq === requestRef.current) {
           setPreview(result);
-          if (!value.trim()) {
-            const union: string[] = [];
-            const seen = new Set<string>();
-            for (const item of result.items) {
-              for (const spec of item.spec_tags || []) {
-                const key = spec.toLocaleLowerCase();
-                if (seen.has(key)) continue;
-                seen.add(key);
-                union.push(spec);
-              }
-            }
-            setSavedSpecs(union);
-          }
+          if (!value.trim()) setSavedSpecs(collectSavedSpecs(result.items));
         }
       } catch {
         // 预览失败不打断输入，保存时会给出真实错误
@@ -151,6 +153,30 @@ export function SpecModal({
       onClose();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "添加规格失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeSpec = async (spec: string) => {
+    if (!ids.length || busy) return;
+    setBusy(true);
+    try {
+      await api.post<SpecResponse>("/api/items/specs", {
+        item_ids: ids,
+        specs: spec,
+        mode: "remove",
+      });
+      const refreshed = await api.post<SpecResponse>("/api/items/specs/preview", {
+        item_ids: ids,
+        specs: value,
+      });
+      setPreview(refreshed);
+      setSavedSpecs(collectSavedSpecs(refreshed.items));
+      onSaved?.(refreshed);
+      toast.success(`已删除规格 ${spec}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "删除规格失败");
     } finally {
       setBusy(false);
     }
@@ -207,9 +233,19 @@ export function SpecModal({
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] text-slate-500">已添加规格</span>
             {savedSpecs.map((spec) => (
-              <Badge key={spec} tone="mint">
-                {spec}
-              </Badge>
+              <span key={spec} className="group relative inline-flex items-center">
+                <Badge tone="mint">{spec}</Badge>
+                <button
+                  type="button"
+                  aria-label={`删除规格 ${spec}`}
+                  title={`删除 ${spec}`}
+                  disabled={busy}
+                  onClick={() => void removeSpec(spec)}
+                  className="absolute -right-1 -top-1 hidden h-4 w-4 items-center justify-center rounded-full border border-mint-400/40 bg-ink-900 text-mint-200 shadow transition hover:border-rose-400/60 hover:text-rose-200 focus:flex group-hover:flex"
+                >
+                  <X size={10} />
+                </button>
+              </span>
             ))}
           </div>
         ) : null}

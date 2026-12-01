@@ -116,6 +116,7 @@ def main() -> int:
     expect("merge append", merge_specs(["1080p"], ["AAC", "1080P"], "append"), ["1080p", "AAC"])
     expect("merge replace", merge_specs(["1080p"], ["AAC"], "replace"), ["AAC"])
     expect("merge clear", merge_specs(["1080p"], [], "clear"), [])
+    expect("merge remove", merge_specs(["1080p", "AAC", "DC"], "AAC", "remove"), ["1080p", "DC"])
 
     # ---------- 按设置顺序拼接（输入顺序是乱的） ----------
     parsed = parse_media_name("Movie.2024.mkv").to_dict()
@@ -331,6 +332,30 @@ def main() -> int:
             "cleared name",
             client.get(f"/api/items/{movie_id}").json().get("planned_name"),
             "测试 (2025).mkv",
+        )
+
+        # 单个规格删除：不影响同组文件已有的其他规格
+        client.post(
+            "/api/items/specs",
+            json={"item_ids": [movie_id], "specs": "AAC", "mode": "replace"},
+        )
+        client.post(
+            "/api/items/specs",
+            json={"item_ids": [episode_id], "specs": "AAC,DC", "mode": "replace"},
+        )
+        removed = client.post(
+            "/api/items/specs",
+            json={"item_ids": [movie_id, episode_id], "specs": "AAC", "mode": "remove"},
+        )
+        expect("remove status", removed.status_code, 200)
+        expect("remove detail", removed.json().get("applied", [{}])[0].get("status"), "removed")
+        removed_views = {entry["id"]: entry for entry in removed.json().get("items", [])}
+        expect("movie after remove", removed_views.get(movie_id, {}).get("spec_tags"), [])
+        expect("episode keeps other spec", removed_views.get(episode_id, {}).get("spec_tags"), ["DC"])
+        expect(
+            "episode name after remove",
+            removed_views.get(episode_id, {}).get("planned_name"),
+            "测试 S01E01.DC.mkv",
         )
 
         # 手动整理后名称优先于规格

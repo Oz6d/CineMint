@@ -280,6 +280,7 @@ def scan_library(
     queue_dirs: list[tuple[str, int]] = [(scan_root, 0)]
     visited = 0
     dirs_read = 0
+    refreshed_dirs: dict[str, bool] = {}
     missing_dirs = 0
     failed_dirs: list[str] = []
     seen_paths: set[str] = set()
@@ -294,8 +295,9 @@ def scan_library(
         # 先刷新该目录的 OpenList 缓存，再 list 拿最新列表
         try:
             refresh_directory(source_row, current)
+            refreshed_dirs[_normalize(current)] = True
         except OpenListError:
-            pass  # 刷新失败不影响扫描
+            refreshed_dirs[_normalize(current)] = False  # 刷新失败：该目录禁止按旧缓存删文件
         try:
             entries = source.list(current)
         except SourceNotFound as exc:
@@ -433,6 +435,14 @@ def scan_library(
                 if target_entry is not None and int(target_entry.size or 0) == int(entry.size):
                     leftover = True
             if leftover:
+                if refreshed_dirs.get(_normalize(posixpath.dirname(source_path))) is False:
+                    # 目录缓存刷新失败，旧路径可能仍指向已移动到目标的文件，
+                    # 此时删除会把刚整理好的文件送进回收站，宁可留下残留。
+                    hooks.log(
+                        f"跳过清理残留副本（目录缓存刷新失败）：{entry.name}", "warn"
+                    )
+                    stats["skipped"] += 1
+                    continue
                 try:
                     source.delete(source_path)
                 except (SourceError, SourceNotFound):

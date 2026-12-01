@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import posixpath
 import time
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import quote, unquote, urlparse
 from xml.etree import ElementTree
 
@@ -30,8 +30,16 @@ def _join_url(base: str, path: str) -> str:
 class WebDavFileSource(FileSource):
     type = "webdav"
 
-    def __init__(self, config: dict[str, Any]):
+    def __init__(
+        self,
+        config: dict[str, Any],
+        refresh_dir: Callable[[str], Any] | None = None,
+    ):
         super().__init__(config)
+        # OpenList 目录缓存刷新回调：返回 "ok" / "skip" / "fail"（也兼容 bool）。
+        # 刷新失败时绝不按旧缓存删除文件，避免误删刚 MOVE 过去的目标。
+        self.refresh_dir = refresh_dir
+        self._refresh_state: dict[str, bool] = {}
         raw_url = (self.config.get("url") or "").strip()
         if not raw_url:
             raise SourceError("缺少 WebDAV 地址")
@@ -213,6 +221,21 @@ class WebDavFileSource(FileSource):
             f"移动失败 {source}: HTTP {response.status_code}{_status_suffix(response.status_code)}"
         )
 
+    def _safe_to_cleanup(self, path: str) -> bool:
+        """删除旧路径前先刷新目录；刷新失败时按「不安全」处理。"""
+        if not self.refresh_dir:
+            return True
+        parent = posixpath.dirname(path)
+        if not parent:
+            return True
+        if parent not in self._refresh_state:
+            try:
+                state = self.refresh_dir(parent)
+            except Exception:
+                state = "fail"
+            self._refresh_state[parent] = state is not False and state != "fail"
+        return self._refresh_state[parent]
+
     def _cleanup_source_leftover(
         self, source: str, target: str = "", source_size: int | None = None
     ) -> None:
@@ -245,6 +268,10 @@ class WebDavFileSource(FileSource):
         else:
             return
         if not self.exists(source):
+            return
+        # 旧路径看起来还有文件时，先刷新目录缓存再决定是否为残留；
+        # 刷新失败一律不删，避免把刚 MOVE 过去的目标当残留删掉。
+        if not self._safe_to_cleanup(source):
             return
         time.sleep(1.0)
         if not self.exists(source):

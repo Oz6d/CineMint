@@ -33,12 +33,15 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.naming import DEFAULT_NAMING, DEFAULT_SCRAPE, build_target  # noqa: E402
 from app.core.parser import parse_media_name  # noqa: E402
+from app.core.rss import normalize_config as normalize_rss_config  # noqa: E402
 from app.core.spec_tags import (  # noqa: E402
     apply_spec_tags,
+    apply_specs_to_rows,
     classify_spec,
     merge_specs,
     split_spec_input,
 )
+from app.core.subscriptions import normalize_config as normalize_quark_config  # noqa: E402
 from app.db import dumps, execute, now  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -159,6 +162,21 @@ def main() -> int:
         build("DV,DC", "Movie.2024.1080p.BluRay.mkv", parsed, release_naming),
         "测试 (2025) 1080p.DV.BluRay.DC.mkv",
     )
+
+    # ---------- 订阅配置与自动应用 ----------
+    quark_cfg = normalize_quark_config(
+        {"share_url": "https://pan.quark.cn/s/abc123def456", "spec_tags": "1080p,AAC,DV"},
+        "测试订阅",
+    )
+    expect("quark config spec tags", quark_cfg.get("spec_tags"), ["1080p", "AAC", "DV"])
+    rss_cfg = normalize_rss_config(
+        {
+            "feed_urls": ["https://mikanime.tv/RSS/Bangumi?bangumiId=1"],
+            "spec_tags": ["1080p", "AAC"],
+        },
+        "测试 RSS",
+    )
+    expect("rss config spec tags", rss_cfg.get("spec_tags"), ["1080p", "AAC"])
 
     # ---------- API ----------
     media = Path(MEDIA_ROOT)
@@ -387,6 +405,21 @@ def main() -> int:
             "missing items rejected",
             client.post("/api/items/specs", json={"item_ids": [999999], "specs": "1080p"}).status_code,
             404,
+        )
+
+        # 订阅把规格自动写到新归属的条目上
+        rows = [
+            {"id": 1, "spec_tags": None},
+            {"id": 2, "spec_tags": dumps(["DC"])},
+        ]
+        changed = apply_specs_to_rows(rows, ["1080p", "AAC"])
+        expect("subscription specs applied count", changed, 2)
+        expect("subscription specs row1", rows[0]["spec_tags"], '["1080p","AAC"]')
+        expect("subscription specs row2", rows[1]["spec_tags"], '["DC","1080p","AAC"]')
+        expect(
+            "subscription specs idempotent",
+            apply_specs_to_rows(rows, ["1080p", "AAC"]),
+            0,
         )
 
     print(f"\n{passed}/{total} passed")

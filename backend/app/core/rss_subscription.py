@@ -20,6 +20,7 @@ from .p115 import P115Error
 from .p115_open import build_p115_client
 from .parser import parse_media_name
 from .pipeline import scan_library
+from .spec_tags import apply_specs_to_rows
 from .providers import build_source, join, norm
 from .providers import SourceNotFound
 from .rss import (
@@ -877,6 +878,9 @@ def run_rss_subscription(subscription: dict[str, Any], run_id: int) -> dict[str,
                         f"SELECT * FROM items WHERE id IN ({placeholders})", tuple(item_ids)
                     )
                 assigned = _attribute_items(scannable, full_items, staging, before_ids)
+                applied = apply_specs_to_rows(full_items, config.get("spec_tags"))
+                if applied:
+                    hooks.log(f"为 {applied} 个新文件添加订阅规格")
                 hooks.log(
                     "文件归属：" + "，".join(
                         f"{entry['file_name']} → {len(assigned.get(int(entry['id']), []))} 个"

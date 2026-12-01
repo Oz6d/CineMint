@@ -16,6 +16,7 @@ import re
 import unicodedata
 from typing import Any, Iterable
 
+from ..db import execute, now, query_all
 from .parser import (
     DIMENSION_RE,
     EDITION_RE,
@@ -247,3 +248,24 @@ def apply_item_specs(parsed: dict[str, Any] | None, row: dict[str, Any] | None) 
 def spec_summary(specs: Any) -> list[dict[str, str]]:
     """给接口返回用的分类明细。"""
     return spec_mapping(load_spec_tags(specs))[1]
+
+
+def apply_specs_to_rows(rows: Iterable[dict[str, Any]], specs: Any) -> int:
+    """给订阅归属到的条目追加规格，直接写库并同步传入的行，返回更新条数。"""
+    added = split_spec_input(specs)
+    if not added:
+        return 0
+    changed = 0
+    for row in rows:
+        existing = load_spec_tags(row.get("spec_tags"))
+        merged = merge_specs(existing, added, "append")
+        if merged == existing:
+            continue
+        stored = dump_spec_tags(merged) or None
+        execute(
+            "UPDATE items SET spec_tags=?, updated_at=? WHERE id=?",
+            (stored, now(), row["id"]),
+        )
+        row["spec_tags"] = stored
+        changed += 1
+    return changed

@@ -124,6 +124,7 @@ interface SubForm {
   replace_versions: boolean;
   replace_duplicates: boolean;
   collision: CollisionChoice;
+  spec_tags: string;
   deadline: string;
   schedule_mode: "interval" | "cron";
   interval_minutes: number;
@@ -212,6 +213,7 @@ function emptyForm(type: SubType = "quark", libraryId = 0): SubForm {
     replace_versions: true,
     replace_duplicates: false,
     collision: "inherit",
+    spec_tags: "",
     deadline: "",
     schedule_mode: "interval",
     interval_minutes: 60,
@@ -264,6 +266,9 @@ function formFromSubscription(sub: Subscription): SubForm {
     auto_organize: sub.auto_organize,
     replace_versions: sub.replace_versions,
     replace_duplicates: config.replace_duplicates === true,
+    spec_tags: Array.isArray(config.spec_tags)
+      ? config.spec_tags.map(String).join(",")
+      : String(config.spec_tags || ""),
     collision: ["suffix", "skip", "overwrite"].includes(String(config.collision))
       ? (String(config.collision) as CollisionChoice)
       : "inherit",
@@ -320,6 +325,10 @@ function buildConfig(form: SubForm): Record<string, unknown> {
       p115_folder_id: form.p115_folder_id,
       p115_folder_path: form.p115_folder_path,
       replace_duplicates: form.replace_duplicates,
+      spec_tags: form.spec_tags
+        .split(/[,，;；\n]+/)
+        .map((value) => value.trim())
+        .filter(Boolean),
       ...(form.collision !== "inherit" ? { collision: form.collision } : {}),
     };
   }
@@ -339,6 +348,10 @@ function buildConfig(form: SubForm): Record<string, unknown> {
     quark_folder_id: form.quark_folder_id,
     quark_folder_path: form.quark_folder_path,
     replace_duplicates: form.replace_duplicates,
+    spec_tags: form.spec_tags
+      .split(/[,，;；\n]+/)
+      .map((value) => value.trim())
+      .filter(Boolean),
     ...(form.collision !== "inherit" ? { collision: form.collision } : {}),
   };
 }
@@ -1916,6 +1929,17 @@ export default function SubscriptionsPage() {
                 <option value="skip">跳过，不移动</option>
                 <option value="overwrite">覆盖同名文件</option>
               </Select>
+            </Field>
+            <Field
+              label="自动添加规格"
+              className="mb-3"
+              hint="新转存 / 更新的剧集自动添加这些规格，多个用英文逗号分隔；影序会按影视库「附加信息顺序」写进整理后的文件名。"
+            >
+              <Input
+                value={form.spec_tags}
+                onChange={(event) => patch({ spec_tags: event.target.value })}
+                placeholder="1080p,AAC,WEBRIP,BDrip,DV,DC"
+              />
             </Field>
             <div className="space-y-2.5">
               <Switch

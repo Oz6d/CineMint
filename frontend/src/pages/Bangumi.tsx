@@ -116,6 +116,7 @@ interface FollowForm {
   auto_organize: boolean;
   replace_versions: boolean;
   replace_duplicates: boolean;
+  spec_tags: string;
   notify_channel_ids: number[];
 }
 
@@ -148,6 +149,7 @@ const EMPTY_FORM: FollowForm = {
   auto_organize: true,
   replace_versions: true,
   replace_duplicates: false,
+  spec_tags: "",
   notify_channel_ids: [],
 };
 
@@ -363,6 +365,9 @@ export default function BangumiPage() {
           auto_organize: Boolean(sub.auto_organize),
           replace_versions: Boolean(sub.replace_versions),
           replace_duplicates: Boolean(config.replace_duplicates),
+          spec_tags: Array.isArray(config.spec_tags)
+            ? config.spec_tags.map(String).join(",")
+            : String(config.spec_tags || ""),
           notify_channel_ids: [...(sub.notify_channel_ids || [])],
         }));
       } catch (err) {
@@ -477,7 +482,11 @@ export default function BangumiPage() {
         auto_organize: form.auto_organize,
         replace_versions: form.replace_versions,
         replace_duplicates: form.replace_duplicates,
-          notify_channel_ids: form.notify_channel_ids,
+        spec_tags: form.spec_tags
+          .split(/[,，;；\n]+/)
+          .map((value) => value.trim())
+          .filter(Boolean),
+        notify_channel_ids: form.notify_channel_ids,
       };
       if (editing) {
         await api.put(`/api/bangumi/follows/${editing.id}`, {
@@ -1166,6 +1175,16 @@ export default function BangumiPage() {
                   />
                 </Field>
               )}
+              <Field
+                label="自动添加规格"
+                hint="新更新的剧集自动添加这些规格，多个用英文逗号分隔；影序会按影视库「附加信息顺序」写进整理后的文件名。"
+              >
+                <Input
+                  value={form.spec_tags}
+                  onChange={(event) => patch({ spec_tags: event.target.value })}
+                  placeholder="1080p,AAC,WEBRIP,BDrip,DV,DC"
+                />
+              </Field>
               <Switch
                 checked={form.auto_organize}
                 onChange={(value) => patch({ auto_organize: value })}

@@ -19,6 +19,7 @@ import httpx
 
 from .cloud_paths import safe_save_subdir
 from .parser import file_ext, parse_media_name
+from .spec_tags import split_spec_input
 
 USER_AGENT = "CineMint/0.1 (+self-hosted media organizer)"
 MAX_FEED_BYTES = 8 * 1024 * 1024
@@ -420,6 +421,7 @@ def normalize_config(raw: Any, name: str) -> dict[str, Any]:
     collision = str(data.get("collision") or "").strip().lower()
     if collision and collision not in ("suffix", "skip", "overwrite"):
         raise RssError("同名文件处理方式无效")
+    spec_tags = split_spec_input(data.get("spec_tags"))
     replace_duplicates = data.get("replace_duplicates", False)
     if isinstance(replace_duplicates, str):
         replace_duplicates = replace_duplicates.strip().lower() not in {
@@ -446,6 +448,7 @@ def normalize_config(raw: Any, name: str) -> dict[str, Any]:
         "p115_folder_path": folder_path,
         "collision": collision,
         "replace_duplicates": replace_duplicates,
+        "spec_tags": spec_tags,
     }
 
 

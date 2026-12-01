@@ -19,6 +19,7 @@ from .openlist import OpenListError, refresh_directory
 from .naming import COLLISION_POLICIES
 from .parser import VIDEO_EXTS, file_ext, parse_media_name
 from .pipeline import organize_items, scan_library
+from .spec_tags import apply_specs_to_rows, split_spec_input
 from .providers import SourceError, build_source, join, norm
 from .quark import (
     QuarkClient,
@@ -119,6 +120,7 @@ def normalize_config(raw: Any, name: str) -> dict[str, Any]:
         include_subdirs = include_subdirs.strip().lower() not in {"0", "false", "no", "off"}
     else:
         include_subdirs = bool(include_subdirs)
+    spec_tags = split_spec_input(data.get("spec_tags"))
     replace_duplicates = data.get("replace_duplicates", False)
     if isinstance(replace_duplicates, str):
         replace_duplicates = replace_duplicates.strip().lower() not in {
@@ -147,6 +149,7 @@ def normalize_config(raw: Any, name: str) -> dict[str, Any]:
         "collision": collision,
         "include_subdirs": include_subdirs,
         "replace_duplicates": replace_duplicates,
+        "spec_tags": spec_tags,
     }
 
 
@@ -888,6 +891,19 @@ def run_subscription(subscription: dict[str, Any], run_id: int) -> dict[str, Any
                     full_items = {row["id"]: row for row in rows}
                 else:
                     full_items = {}
+
+                # 订阅新增的剧集自动带上订阅里配置的规格，整理前写入条目
+                visible_ids = [
+                    scanned["id"]
+                    for entry in visible
+                    if (scanned := items_by_path.get(norm(entry.get("saved_path") or "")))
+                ]
+                applied = apply_specs_to_rows(
+                    [full_items[item_id] for item_id in visible_ids if item_id in full_items],
+                    config.get("spec_tags"),
+                )
+                if applied:
+                    hooks.log(f"为 {applied} 个新文件添加订阅规格")
 
                 matched_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
                 for entry in visible:

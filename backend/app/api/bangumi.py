@@ -54,6 +54,7 @@ class FollowCreate(BaseModel):
     auto_organize: bool = False
     replace_versions: bool = True
     replace_duplicates: bool = False
+    spec_tags: list[str] = []
     notify_channel_ids: list[int] = []
 
 
@@ -85,6 +86,7 @@ class FollowUpdate(BaseModel):
     auto_organize: bool | None = None
     replace_versions: bool | None = None
     replace_duplicates: bool | None = None
+    spec_tags: list[str] | None = None
     notify_channel_ids: list[int] | None = None
     refresh: bool = False
 
@@ -233,6 +235,7 @@ def _rss_config(
     max_per_run: int,
     *,
     replace_duplicates: bool = False,
+    spec_tags: list[str] | None = None,
     p115_folder_id: str = "",
     p115_folder_path: str = "",
 ) -> dict[str, Any]:
@@ -249,6 +252,7 @@ def _rss_config(
                 "min_size_mb": min_size_mb,
                 "max_per_run": max_per_run,
                 "replace_duplicates": replace_duplicates,
+                "spec_tags": list(spec_tags or []),
             },
             name,
         )
@@ -543,6 +547,7 @@ def create_follow(body: FollowCreate):
         body.min_size_mb,
         body.max_per_run,
         replace_duplicates=body.replace_duplicates,
+        spec_tags=body.spec_tags,
         p115_folder_id=body.p115_folder_id,
         p115_folder_path=body.p115_folder_path,
     )
@@ -837,6 +842,11 @@ def update_follow(follow_id: int, body: FollowUpdate):
         if "replace_duplicates" in provided and body.replace_duplicates is not None
         else bool(old_config.get("replace_duplicates"))
     )
+    spec_tags = (
+        list(body.spec_tags or [])
+        if "spec_tags" in provided and body.spec_tags is not None
+        else list(old_config.get("spec_tags") or [])
+    )
     config = _rss_config(
         title,
         feed_url,
@@ -847,6 +857,7 @@ def update_follow(follow_id: int, body: FollowUpdate):
         min_size,
         max_per_run,
         replace_duplicates=replace_duplicates,
+        spec_tags=spec_tags,
         p115_folder_id=folder_id,
         p115_folder_path=folder_path,
     )

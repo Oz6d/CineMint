@@ -145,7 +145,7 @@ def main() -> int:
     expect("absent file keeps organized", row["status"], "organized")
     expect("absent file keeps target", row["target_path"], "library/Mystery/Mystery S01E01.mkv")
 
-    # ---- 移动残留清理：目标文件存在且大小与源一致 → 删源残留，保持已整理 ----
+    # ---- 移动残留：目标文件存在且大小与源一致 → 保留源文件，不自动删 ----
     item_id = insert_item(manual=1, with_match=True)
     target_file = media / "library" / "Mystery" / "Mystery S01E01.mkv"
     target_file.parent.mkdir(parents=True, exist_ok=True)
@@ -154,7 +154,7 @@ def main() -> int:
     row = query_one("SELECT * FROM items WHERE id=?", (item_id,))
     expect("leftover keeps organized", row["status"], "organized")
     expect("leftover keeps target", row["target_path"], "library/Mystery/Mystery S01E01.mkv")
-    expect("leftover source deleted", media_file.exists(), False)
+    expect("leftover source kept", media_file.exists(), True)
 
     # ---- 真正的重新下载：目标存在但大小不同 → 恢复待处理，不删源 ----
     media_file.write_bytes(b"video-v2-longer")

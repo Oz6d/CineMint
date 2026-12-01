@@ -317,14 +317,18 @@ def main() -> int:
     )
     sim.client.close()
 
-    # OpenList + 115「MOVE 成功但源未删」：move() 应补删源残留，只留目标
+    # OpenList + 115「MOVE 成功但源未删」：不再补删源文件，残留保留
     sim = MoveSim()
     sim.files = {"待整理/a.mkv"}
     sim.copy_without_delete = True
     check_count(
-        "MOVE 后补删源残留",
-        (error_message(lambda: sim.move("待整理/a.mkv", "library/电影/b.mkv")), sim.files),
-        ("<no error>", {"library/电影/b.mkv"}),
+        "MOVE 后保留源残留",
+        (
+            error_message(lambda: sim.move("待整理/a.mkv", "library/电影/b.mkv")),
+            sim.files,
+            sim.deletes,
+        ),
+        ("<no error>", {"待整理/a.mkv", "待整理/b.mkv", "library/电影/b.mkv"}, []),
     )
     sim.client.close()
 
@@ -344,30 +348,6 @@ def main() -> int:
     )
     sim.client.close()
 
-    # 刷新后旧路径消失（旧缓存失效）：即使之前看起来有残留也不发出 DELETE
-    sim = MoveSim()
-    sim.files = {"待整理/a.mkv"}
-    sim.copy_without_delete = True
-    refreshed: list[str] = []
-
-    def _refresh(path: str) -> str:
-        refreshed.append(path)
-        sim.files.discard(norm("待整理/a.mkv"))
-        return "ok"
-
-    sim.refresh_dir = _refresh
-    check_count(
-        "刷新后旧路径消失不删",
-        (
-            error_message(lambda: sim.move("待整理/a.mkv", "library/电影/a.mkv")),
-            sim.files,
-            sim.deletes,
-        ),
-        ("<no error>", {"library/电影/a.mkv"}, []),
-    )
-    check_count("刷新使用源目录", refreshed[:1], ["待整理"])
-    sim.client.close()
-
     # 回归：115 异步 MOVE（目标尚未落盘 + 源因旧缓存仍可见）时绝不删源，
     # 否则 DELETE 会与异步移动竞争，把文件送进回收站导致两边都丢。
     class AsyncMoveSim(MoveSim):
@@ -384,14 +364,14 @@ def main() -> int:
     )
     sim.client.close()
 
-    # 同目录改名 + 源未删：补删后只留改名后的目标
+    # 同目录改名 + 源未删：残留保留，不自动删源文件
     sim = MoveSim()
     sim.files = {"待整理/a.mkv"}
     sim.copy_without_delete = True
     check_count(
-        "同目录改名后补删源残留",
+        "同目录改名后保留源残留",
         (error_message(lambda: sim.move("待整理/a.mkv", "待整理/b.mkv")), sim.files),
-        ("<no error>", {"待整理/b.mkv"}),
+        ("<no error>", {"待整理/a.mkv", "待整理/b.mkv"}),
     )
     sim.client.close()
 

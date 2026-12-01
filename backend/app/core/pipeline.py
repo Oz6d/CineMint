@@ -435,26 +435,12 @@ def scan_library(
                 if target_entry is not None and int(target_entry.size or 0) == int(entry.size):
                     leftover = True
             if leftover:
-                if refreshed_dirs.get(_normalize(posixpath.dirname(source_path))) is False:
-                    # 目录缓存刷新失败，旧路径可能仍指向已移动到目标的文件，
-                    # 此时删除会把刚整理好的文件送进回收站，宁可留下残留。
-                    hooks.log(
-                        f"跳过清理残留副本（目录缓存刷新失败）：{entry.name}", "warn"
-                    )
-                    stats["skipped"] += 1
-                    continue
-                try:
-                    source.delete(source_path)
-                except (SourceError, SourceNotFound):
-                    # 删除失败时保留待整理文件，但不再把它当成新文件恢复待处理；
-                    # 下次扫描会再次尝试清理。
-                    stats["skipped"] += 1
-                    hooks.log(
-                        f"已整理文件源路径残留（与目标大小一致），删除失败，下轮重试：{entry.name}",
-                        "warn",
-                    )
-                    continue
-                hooks.log(f"清理移动残留副本（与目标大小一致）：{entry.name}", "warn")
+                # 115 / OpenList 的缓存可能把已移动的文件仍显示在旧路径；
+                # 自动删源文件会误删整理好的成品（视频或字幕），因此只保留
+                # 空目录清理，不再删除任何源文件。
+                hooks.log(
+                    f"保留已整理的源路径副本（不自动删除）：{entry.name}", "warn"
+                )
                 stats["skipped"] += 1
                 continue
             # 重新下载 / 重新转存，说明这是一份新的待整理文件；恢复为待处理，

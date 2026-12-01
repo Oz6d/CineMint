@@ -18,6 +18,7 @@ from .attachments import attachment_suffix
 from .naming import build_target
 from .organizer import Organizer, _target_with_suffix, resolve_collision
 from .providers.base import FileSource, SourceError, join, norm, parent_of
+from .spec_tags import apply_item_specs
 
 NON_WORK_DIR_RE = re.compile(
     r"^(?:subs?|subtitles?|字幕|字幕组|extras?|featurettes?|花絮|samples?|scans?|artwork|"
@@ -155,6 +156,7 @@ def build_rename_plan(
         return plan
 
     extension = posixpath.splitext(source_path)[1] or ".mkv"
+    parsed = apply_item_specs(parsed, item)
     desired_folder, desired_name = build_target(
         parsed,
         match,

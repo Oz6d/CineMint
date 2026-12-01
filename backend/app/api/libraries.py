@@ -27,6 +27,7 @@ from ..core.parser import file_ext
 from ..core.providers import build_source
 from ..core.providers.base import SourceError, norm
 from ..core.renamer import build_rename_plan
+from ..core.spec_tags import apply_item_specs, load_spec_tags
 from ..core.metadata.tmdb import TMDBError, client_from_settings, image_url
 from .deps import require_auth
 from .tasks import create_task, task_summary
@@ -91,7 +92,7 @@ def decorate_match(match: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 def serialize_item(row: dict[str, Any], library: dict[str, Any] | None = None) -> dict[str, Any]:
-    parsed = loads(row["parsed"], {}) or {}
+    parsed = apply_item_specs(loads(row["parsed"], {}) or {}, row)
     match = loads(row["match"], {}) or {}
     auto_name = row["file_name"]
     if row["status"] == "organized" and row["target_path"]:
@@ -126,6 +127,7 @@ def serialize_item(row: dict[str, Any], library: dict[str, Any] | None = None) -
         "target_path": row["target_path"],
         "target_name_override": override or "",
         "target_dir_override": dir_override or "",
+        "spec_tags": load_spec_tags(row.get("spec_tags")),
         "planned_name": override or auto_name,
         "auto_name": auto_name,
         "updated_at": row["updated_at"],
@@ -665,7 +667,7 @@ def library_works(library_id: int, q: str = "", refresh: bool = False):
         episode_items = []
         for item in group:
             statuses[item["status"]] = statuses.get(item["status"], 0) + 1
-            parsed = loads(item["parsed"], {}) or {}
+            parsed = apply_item_specs(loads(item["parsed"], {}) or {}, item)
             match = loads(item["match"], {}) or {}
             if parsed.get("season"):
                 seasons.add(int(parsed["season"]))
@@ -689,6 +691,7 @@ def library_works(library_id: int, q: str = "", refresh: bool = False):
                     "planned_name": planned_name,
                     "auto_name": auto_name,
                     "target_name_override": item.get("target_name_override") or "",
+                    "spec_tags": load_spec_tags(item.get("spec_tags")),
                     "status": item["status"],
                     "season": parsed.get("season"),
                     "episode": parsed.get("episode"),
@@ -894,7 +897,7 @@ def preview_plan(library_id: int, body: PlanBody):
     plan = []
     for item in rows:
         match = loads(item["match"], {}) or {}
-        parsed = loads(item["parsed"], {}) or {}
+        parsed = apply_item_specs(loads(item["parsed"], {}) or {}, item)
         if not match.get("tmdb_id"):
             plan.append({"id": item["id"], "file_name": item["file_name"], "error": "未匹配"})
             continue

@@ -229,7 +229,14 @@ def release_value(
     *,
     lead: str | None = None,
 ) -> str:
-    """模板变量 {release}：优先用原文件名的发布信息，提取不到时回退到 {tags}。"""
+    """模板变量 {release}：优先用原文件名的发布信息，提取不到时回退到 {tags}。
+
+    手动添加过规格时不再逐字保留原发布信息顺序，而是按影视库设置里的附加信息顺序
+    重新拼接，保证乱序输入的规格也能出现在正确位置。
+    """
+    spec_fields = parsed.get("spec_fields")
+    if isinstance(spec_fields, dict) and spec_fields:
+        return build_tags(parsed, naming, media_type, lead=lead)
     tail = release_tail(source_name, parsed)
     if tail:
         separator = tag_separator_for(naming, media_type)

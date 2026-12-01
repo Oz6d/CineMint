@@ -136,6 +136,7 @@ export interface MediaItem {
   target_path?: string | null;
   target_name_override?: string;
   target_dir_override?: string;
+  spec_tags?: string[];
   planned_name?: string;
   organize_target?: { path: string; mode: "category" | "show" } | null;
   item_target?: { path: string } | null;
@@ -223,6 +224,7 @@ export interface Work {
     planned_name?: string;
     auto_name?: string;
     target_name_override?: string;
+    spec_tags?: string[];
     status: string;
     season?: number | null;
     episode?: number | null;

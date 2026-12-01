@@ -7,7 +7,7 @@
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![React](https://img.shields.io/badge/react-18-61dafb)
-![Version](https://img.shields.io/badge/version-0.5.25-2dd4bf)
+![Version](https://img.shields.io/badge/version-0.6.0-2dd4bf)
 ![Docker](https://img.shields.io/badge/docker-ready-2496ed)
 
 ---
@@ -25,6 +25,7 @@ CineMint works only with media files you already have:
 - Includes **rename only** mode: rename files / folders in place without moving or scraping.
 - Existing-target handling can be set to **add (1) / skip / overwrite** per library, with a per-subscription override for Quark and RSS. Skip leaves the source in staging; overwrite backs up the old target and restores it on failure.
 - After matching, the final name is shown in the file list / work details / poster preview, with a pencil to edit it; it can also be edited in the organize preview. Organize and rename-only both use the saved name, and it can be reset to automatic naming at any time.
+- **Add specs**: when a source filename lacks `1080p` / `AAC` / `WEBRip` / `DV` / `DC` style specs, add several of them at once (comma separated) from the video selection toolbar or the work details. CineMint classifies each spec and inserts them into the organized filename in the configured tag order, so the input order does not matter.
 
 **It does not provide media sources, downloads, playback or DRM circumvention.**
 

@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from ..db import dumps, execute, loads, now, query_one
+from ..db import dumps, execute, loads, now, query_all, query_one
 from ..core.attachment_links import (
     delete_attachment_link,
     load_attachment_links,
@@ -22,6 +22,16 @@ from ..core.attachments import (
 from ..core.matcher import candidates_from_search_page, forget_alias, record_alias
 from ..core.metadata.tmdb import TMDBError, client_from_settings, image_url
 from ..core.naming import DEFAULT_NAMING, build_target, normalize_target_name
+from ..core.spec_tags import (
+    FIELD_LABELS,
+    apply_item_specs,
+    apply_spec_tags,
+    dump_spec_tags,
+    load_spec_tags,
+    merge_specs,
+    spec_mapping,
+    split_spec_input,
+)
 from ..core.organize_targets import (
     get_target,
     relocate_item,
@@ -113,7 +123,7 @@ def load_item(item_id: int) -> dict[str, Any]:
 def item_payload(row: dict[str, Any]) -> dict[str, Any]:
     library = query_one("SELECT * FROM libraries WHERE id=?", (row["library_id"],))
     source = query_one("SELECT * FROM sources WHERE id=?", (library["source_id"],)) if library else None
-    parsed = loads(row["parsed"], {}) or {}
+    parsed = apply_item_specs(loads(row["parsed"], {}) or {}, row)
     match = loads(row["match"], {}) or {}
     planned_name = row["file_name"]
     if row["status"] == "organized" and row["target_path"]:
@@ -151,6 +161,7 @@ def item_payload(row: dict[str, Any]) -> dict[str, Any]:
         "target_path": row["target_path"],
         "target_name_override": override or "",
         "target_dir_override": dir_override or "",
+        "spec_tags": load_spec_tags(row.get("spec_tags")),
         "planned_name": planned_name,
         "organize_target": organize_target,
         "updated_at": row["updated_at"],
@@ -160,6 +171,116 @@ def item_payload(row: dict[str, Any]) -> dict[str, Any]:
 @router.get("/{item_id}")
 def get_item(item_id: int):
     return item_payload(load_item(item_id))
+
+
+class ItemSpecBody(BaseModel):
+    item_ids: list[int] = []
+    specs: str = ""
+    mode: str = "append"
+
+
+def _spec_item_view(row: dict[str, Any], naming: dict[str, Any], specs: list[str]) -> dict[str, Any]:
+    """按候选规格计算整理后的文件名（用于预览与保存后的回显）。"""
+    parsed = apply_spec_tags(loads(row["parsed"], {}) or {}, specs)
+    match = loads(row["match"], {}) or {}
+    auto_name = row["file_name"]
+    if row["status"] == "organized" and row["target_path"]:
+        auto_name = posixpath.basename(row["target_path"])
+    elif match.get("tmdb_id"):
+        try:
+            _, auto_name = build_target(
+                parsed,
+                match,
+                naming,
+                extension=file_ext(row["source_path"]) or ".mkv",
+                source_name=row["file_name"],
+            )
+        except (KeyError, TypeError, ValueError):
+            auto_name = row["file_name"]
+    override = row.get("target_name_override") or ""
+    return {
+        "id": row["id"],
+        "file_name": row["file_name"],
+        "status": row["status"],
+        "spec_tags": specs,
+        "auto_name": auto_name,
+        "planned_name": override or auto_name,
+    }
+
+
+def _spec_rows(item_ids: list[int]) -> list[dict[str, Any]]:
+    ids = [int(value) for value in dict.fromkeys(item_ids or [])]
+    if not ids:
+        return []
+    placeholders = ",".join("?" for _ in ids)
+    return query_all(f"SELECT * FROM items WHERE id IN ({placeholders})", tuple(ids))
+
+
+def _spec_library_naming(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    if not rows:
+        return dict(DEFAULT_NAMING)
+    library = query_one("SELECT * FROM libraries WHERE id=?", (rows[0]["library_id"],))
+    if not library:
+        return dict(DEFAULT_NAMING)
+    return {**DEFAULT_NAMING, **(loads(library["naming"], {}) or {})}
+
+
+def _spec_field_order(naming: dict[str, Any]) -> list[dict[str, str]]:
+    fields = naming.get("tag_fields_tv") or naming.get("tag_order") or []
+    result: list[dict[str, str]] = []
+    for field in fields:
+        text = str(field)
+        if text.startswith("custom:"):
+            result.append({"field": text, "label": text[len("custom:"):]})
+        else:
+            result.append({"field": text, "label": FIELD_LABELS.get(text, text)})
+    return result
+
+
+@router.post("/specs/preview")
+def preview_item_specs(body: ItemSpecBody):
+    """预览添加规格后的整理后文件名，不写库。"""
+    rows = _spec_rows(body.item_ids)
+    if not rows:
+        raise HTTPException(status_code=404, detail="没有找到要预览的文件")
+    naming = _spec_library_naming(rows)
+    detail = spec_mapping(split_spec_input(body.specs))[1]
+    items = []
+    for row in rows:
+        specs = merge_specs(load_spec_tags(row.get("spec_tags")), split_spec_input(body.specs), "append")
+        items.append(_spec_item_view(row, naming, specs))
+    return {"items": items, "applied": detail, "field_order": _spec_field_order(naming)}
+
+
+@router.post("/specs")
+def save_item_specs(body: ItemSpecBody):
+    """给一个或多个文件添加规格（append / replace / clear）。"""
+    rows = _spec_rows(body.item_ids)
+    if not rows:
+        raise HTTPException(status_code=404, detail="没有找到要添加规格的文件")
+    mode = (body.mode or "append").strip().lower()
+    if mode not in {"append", "replace", "clear"}:
+        raise HTTPException(status_code=400, detail="不支持的规格操作")
+    incoming = split_spec_input(body.specs)
+    if mode != "clear" and not incoming:
+        raise HTTPException(status_code=400, detail="请输入规格，多个规格用英文逗号分隔")
+    naming = _spec_library_naming(rows)
+    updated = []
+    for row in rows:
+        specs = merge_specs(load_spec_tags(row.get("spec_tags")), incoming, mode)
+        execute(
+            "UPDATE items SET spec_tags=?, updated_at=? WHERE id=?",
+            (dump_spec_tags(specs) or None, now(), row["id"]),
+        )
+        row["spec_tags"] = dump_spec_tags(specs) or None
+        updated.append(_spec_item_view(row, naming, specs))
+    detail = spec_mapping(incoming)[1] if mode != "clear" else []
+    return {
+        "updated": len(updated),
+        "items": updated,
+        "applied": detail,
+        "field_order": _spec_field_order(naming),
+    }
 
 
 def _empty_attachments(error: str = "") -> dict[str, Any]:

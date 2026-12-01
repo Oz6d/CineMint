@@ -20,6 +20,7 @@ import {
   Settings2,
   SkipForward,
   Sparkles,
+  Tag,
   Tv,
   Undo2,
   Wand2,
@@ -34,6 +35,7 @@ import { AttachmentPanel } from "../components/AttachmentPanel";
 import { FileBrowser } from "../components/FileBrowser";
 import { LibraryFiles } from "../components/LibraryFiles";
 import { RenameModal } from "../components/RenameModal";
+import { SpecModal } from "../components/SpecModal";
 import { TargetNameModal, type TargetNameItem } from "../components/TargetNameModal";
 import { ItemTargetModal } from "../components/ItemTargetModal";
 import { WorkTargetModal } from "../components/WorkTargetModal";
@@ -125,6 +127,10 @@ export default function LibraryDetailPage() {
   const [openItem, setOpenItem] = useState<MediaItem | null>(null);
   const [openWork, setOpenWork] = useState<Work | null>(null);
   const [targetEditItem, setTargetEditItem] = useState<TargetNameItem | null>(null);
+  const [specTarget, setSpecTarget] = useState<{
+    title: string;
+    items: { id: number; file_name: string }[];
+  } | null>(null);
   const [workTarget, setWorkTarget] = useState<{
     itemId?: number;
     matchKey?: string;
@@ -316,6 +322,30 @@ export default function LibraryDetailPage() {
             : item,
         ),
       };
+    });
+    reloadItems();
+    reloadWorks();
+    if (planOpen) void previewPlan((plan || []).filter((entry) => !entry.error).map((entry) => entry.id));
+  };
+
+  const handleSpecsSaved = (payload: {
+    items: { id: number; planned_name: string; spec_tags: string[] }[];
+  }) => {
+    const updated = new Map(payload.items.map((entry) => [entry.id, entry]));
+    setOpenWork((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        items: current.items.map((item) => {
+          const next = updated.get(item.id);
+          return next ? { ...item, planned_name: next.planned_name, spec_tags: next.spec_tags } : item;
+        }),
+      };
+    });
+    setOpenItem((current) => {
+      if (!current) return current;
+      const next = updated.get(current.id);
+      return next ? { ...current, planned_name: next.planned_name, spec_tags: next.spec_tags } : current;
     });
     reloadItems();
     reloadWorks();
@@ -668,6 +698,20 @@ export default function LibraryDetailPage() {
                   <Button className="px-2.5 py-1.5 text-xs" onClick={correctionFromSelection}>
                     <Wrench size={13} /> 批量纠错
                   </Button>
+                  <Button
+                    className="px-2.5 py-1.5 text-xs"
+                    onClick={() =>
+                      setSpecTarget({
+                        title: `添加规格（${selected.length} 个文件）`,
+                        items: items
+                          .filter((item) => selected.includes(item.id))
+                          .map((item) => ({ id: item.id, file_name: item.file_name })),
+                      })
+                    }
+                    title="给选中的文件补充 1080p / AAC / WEBRip / DV 等规格，自动按附加信息顺序写进整理后名称"
+                  >
+                    <Tag size={13} /> 添加规格
+                  </Button>
                   <Button className="px-2.5 py-1.5 text-xs" onClick={() => openRename(selected)}>
                     <TextCursorInput size={13} /> 仅重命名
                   </Button>
@@ -865,17 +909,34 @@ export default function LibraryDetailPage() {
                 <Wand2 size={15} /> 整理这部作品
               </Button>
             </div>
-            <Button
-              className="w-full"
-              onClick={() => {
-                const pendingIds = openWork.items.filter((item) => item.status !== "organized").map((item) => item.id);
-                setOpenWork(null);
-                openRename(pendingIds);
-              }}
-              disabled={!openWork.items.some((item) => item.status !== "organized")}
-            >
-              <TextCursorInput size={15} /> 仅重命名这部作品
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                className="flex-1"
+                onClick={() => {
+                  const pendingIds = openWork.items.filter((item) => item.status !== "organized").map((item) => item.id);
+                  setOpenWork(null);
+                  openRename(pendingIds);
+                }}
+                disabled={!openWork.items.some((item) => item.status !== "organized")}
+              >
+                <TextCursorInput size={15} /> 仅重命名这部作品
+              </Button>
+              <Button
+                className="flex-1"
+                onClick={() =>
+                  setSpecTarget({
+                    title: `${openWork.title} · 添加规格`,
+                    items: openWork.items
+                      .filter((item) => item.status !== "organized")
+                      .map((item) => ({ id: item.id, file_name: item.file_name })),
+                  })
+                }
+                disabled={!openWork.items.some((item) => item.status !== "organized")}
+                title="给这部作品待整理的文件补充规格，自动按附加信息顺序写进整理后名称"
+              >
+                <Tag size={15} /> 添加规格
+              </Button>
+            </div>
 
             <div>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-1.5">
@@ -1006,6 +1067,14 @@ export default function LibraryDetailPage() {
         item={targetEditItem}
         onClose={() => setTargetEditItem(null)}
         onSaved={handleTargetSaved}
+      />
+
+      <SpecModal
+        open={Boolean(specTarget)}
+        items={specTarget?.items || []}
+        title={specTarget?.title || "添加规格"}
+        onClose={() => setSpecTarget(null)}
+        onSaved={handleSpecsSaved}
       />
 
       <WorkTargetModal

@@ -25,6 +25,7 @@ from .organize_targets import load_targets, work_key
 from .parser import VIDEO_EXTS, file_ext, parse_media_name
 from .providers import SourceError, SourceNotFound, build_source, parent_of
 from .scraper import ImageFetcher
+from .spec_tags import apply_item_specs
 from .strm_sync import enqueue as enqueue_strm_sync
 
 SKIP_DIRS = {
@@ -842,7 +843,7 @@ def organize_items(
         if hooks.cancelled():
             raise PipelineCancelled()
         match = loads(item["match"], {}) or {}
-        parsed = loads(item["parsed"], {}) or {}
+        parsed = apply_item_specs(loads(item["parsed"], {}) or {}, item)
         if not match or not match.get("tmdb_id"):
             stats["skipped"] += 1
             results.append(

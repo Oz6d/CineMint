@@ -897,7 +897,7 @@ def organize_items(
                     if row_match.get("tmdb_id") != match.get("tmdb_id"):
                         continue
                     row_parsed = loads(row["parsed"], {}) or {}
-                    if row_parsed.get("season"):
+                    if row_parsed.get("season") is not None:
                         seasons_present.add(int(row_parsed["season"]))
                 season_details = (
                     {
@@ -919,8 +919,8 @@ def organize_items(
                 match=match,
                 target_root=target_root,
                 episode_title=episode_title,
-                season_number=int(season_number) if season_number else None,
-                episode_number=int(episode_number) if episode_number else None,
+                season_number=int(season_number) if season_number is not None else None,
+                episode_number=int(episode_number) if episode_number is not None else None,
                 episode=episode,
                 details=details,
                 target_name=item.get("target_name_override") or "",

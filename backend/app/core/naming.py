@@ -292,7 +292,8 @@ def template_values(
     title = pick_title(match, naming)
     media_type = match.get("media_type") or parsed.get("media_type") or "movie"
     episode_value = episode if episode is not None else (parsed.get("episode") or 1)
-    season_value = season if season is not None else (parsed.get("season") or 1)
+    parsed_season = parsed.get("season")
+    season_value = season if season is not None else (parsed_season if parsed_season is not None else 1)
     episode_part = ""
     if naming.get("episode_title", True) and episode_title:
         episode_part = " - " + episode_title

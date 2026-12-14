@@ -669,7 +669,7 @@ def library_works(library_id: int, q: str = "", refresh: bool = False):
             statuses[item["status"]] = statuses.get(item["status"], 0) + 1
             parsed = apply_item_specs(loads(item["parsed"], {}) or {}, item)
             match = loads(item["match"], {}) or {}
-            if parsed.get("season"):
+            if parsed.get("season") is not None:
                 seasons.add(int(parsed["season"]))
             auto_name = item["file_name"]
             if item["status"] != "organized":

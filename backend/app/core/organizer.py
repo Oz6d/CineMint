@@ -629,7 +629,11 @@ class Organizer:
             except SourceError as exc:
                 warnings.append(f"电影刮削失败: {exc}")
 
-        if match.get("media_type") == "tv" and season_number and episode_number:
+        if (
+            match.get("media_type") == "tv"
+            and season_number is not None
+            and episode_number is not None
+        ):
             try:
                 self.scrape_episode(target_path, match, season_number, episode_number, episode)
             except SourceError as exc:

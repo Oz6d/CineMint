@@ -2029,7 +2029,7 @@ function BatchMatchModal({
     setSearching(false);
     setBusy(false);
     setMediaType(items.some((item) => item.media_type === "tv") ? "tv" : "movie");
-    setSeason(first?.season || 1);
+    setSeason(first?.season ?? 1);
     setStartEpisode(first?.episode || 1);
     setMode(defaultMode);
   }, [open, items, defaultMode]);

@@ -566,6 +566,32 @@ def main() -> int:
         ),
     )
 
+    # 第 0 季（特别篇 / OAD / OVA）必须保留为 S00 / Season 00，不能被当成缺季号
+    special_match = {"tmdb_id": 63926, "media_type": "tv", "title": "一拳超人", "year": 2015}
+    special_parsed = {
+        "raw": "[VCB-Studio] One-Punch Man [OAD][Ma10p_720p][x265_flac].mkv",
+        "title": "One Punch Man",
+        "year": 2015,
+        "season": 0,
+        "episode": 1,
+        "media_type": "tv",
+        "resolution": "720p",
+        "video": "x265",
+        "audio": "flac",
+    }
+    special_folder, special_name = build_target(
+        special_parsed, special_match, DEFAULT_NAMING, extension=".mkv"
+    )
+    total += 2
+    passed += check("season 0 file name", special_name, "一拳超人 S00E01.720p.x265.flac.mkv")
+    passed += check("season 0 folder", special_folder, "一拳超人 (2015)/Season 0")
+
+    unknown_parsed = dict(special_parsed)
+    unknown_parsed["season"] = None
+    _, unknown_name = build_target(unknown_parsed, special_match, DEFAULT_NAMING, extension=".mkv")
+    total += 1
+    passed += check("missing season still defaults to 1", unknown_name, "一拳超人 S01E01.720p.x265.flac.mkv")
+
     print(f"{passed}/{total} cases passed")
     return 0 if passed == total else 1
 

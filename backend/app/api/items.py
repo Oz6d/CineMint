@@ -438,7 +438,7 @@ def patch_item(item_id: int, body: PatchBody):
     # 手动修改识别信息后同样标记为手动，避免下次扫描把修改覆盖掉。
     manual = bool(row["manual"])
     if body.season is not None:
-        parsed["season"] = body.season or None
+        parsed["season"] = body.season
         manual = True
     if body.episode is not None:
         parsed["episode"] = body.episode or None
@@ -654,7 +654,11 @@ def batch_match(body: BatchMatchBody):
             continue
         parsed = loads(row["parsed"], {}) or {}
         if body.media_type == "tv":
-            parsed["season"] = entry.season if entry.season is not None else (parsed.get("season") or 1)
+            parsed["season"] = (
+                entry.season
+                if entry.season is not None
+                else (parsed["season"] if parsed.get("season") is not None else 1)
+            )
             parsed["episode"] = entry.episode if entry.episode is not None else (parsed.get("episode") or 1)
         parsed["media_type"] = body.media_type
         execute(

@@ -1321,10 +1321,10 @@ export default function BangumiPage() {
                     <div className="truncate text-xs text-slate-200">{sample.title}</div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-500">
                       <span>{sample.title_parsed || "—"}</span>
-                      {sample.season || sample.episode ? (
+                      {sample.season != null || sample.episode != null ? (
                         <span>
-                          {sample.season ? `S${String(sample.season).padStart(2, "0")}` : ""}
-                          {sample.episode ? `E${String(sample.episode).padStart(2, "0")}` : ""}
+                          {sample.season != null ? `S${String(sample.season).padStart(2, "0")}` : ""}
+                          {sample.episode != null ? `E${String(sample.episode).padStart(2, "0")}` : ""}
                         </span>
                       ) : null}
                       {sample.size ? <span>{formatSize(sample.size)}</span> : null}

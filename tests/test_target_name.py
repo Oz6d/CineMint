@@ -131,6 +131,24 @@ def main() -> int:
         expect("clear override status", cleared.status_code, 200)
         expect("clear override value", cleared.json().get("target_name_override"), "")
 
+        season_zero = client.put(
+            f"/api/items/{item_id}",
+            json={"media_type": "tv", "season": 0, "episode": 1},
+        )
+        expect("save season 0 status", season_zero.status_code, 200)
+        expect("save season 0 parsed", season_zero.json().get("parsed", {}).get("season"), 0)
+        expect(
+            "save season 0 planned name",
+            season_zero.json().get("planned_name"),
+            "Movie S00E01.1080p.mkv",
+        )
+        plan_zero = client.post(f"/api/libraries/{library_id}/plan", json={"item_ids": [item_id]})
+        expect(
+            "plan season 0 target",
+            (plan_zero.json().get("items") or [{}])[0].get("target_path", "").rsplit("/", 1)[-1],
+            "Movie S00E01.1080p.mkv",
+        )
+
         bad = client.put(f"/api/items/{item_id}", json={"target_name": "../escape.mkv"})
         expect("reject path in override", bad.status_code, 400)
 

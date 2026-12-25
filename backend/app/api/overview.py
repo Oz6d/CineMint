@@ -53,7 +53,7 @@ def overview():
         totals["pending"] += counts["pending"]
         for row in query_all(
             "SELECT DISTINCT match_key FROM items WHERE library_id=? AND match_key IS NOT NULL "
-            "AND status NOT IN ('organized','missing','ignored')",
+            "AND status NOT IN ('organized','ignored')",
             (library["id"],),
         ):
             works_seen.add(row["match_key"])

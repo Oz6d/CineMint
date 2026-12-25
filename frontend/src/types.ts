@@ -7,7 +7,6 @@ export interface Counts {
   organized: number;
   failed: number;
   ignored: number;
-  missing: number;
   pending: number;
 }
 
@@ -238,7 +237,6 @@ export interface TaskStats {
   review?: number;
   unmatched?: number;
   ignored?: number;
-  missing?: number;
   success?: number;
   failed?: number;
   skipped?: number;

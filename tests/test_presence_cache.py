@@ -30,7 +30,7 @@ from app.core.presence_cache import (  # noqa: E402
     invalidate_library,
 )
 from app.core.providers.base import Entry, FileSource  # noqa: E402
-from app.db import dumps, execute, now  # noqa: E402
+from app.db import dumps, execute, now, query_one  # noqa: E402
 from app.main import app  # noqa: E402
 
 
@@ -181,9 +181,30 @@ def main() -> int:
 
         refreshed = client.get(f"/api/libraries/{library_id}/works?refresh=1")
         expect("works refresh bypasses cache", len(refreshed.json().get("works") or []), 0)
-        expect("works refresh hidden missing", refreshed.json().get("hidden_missing"), 1)
+        expect(
+            "works refresh deletes hidden row",
+            query_one("SELECT id FROM items WHERE library_id=?", (library_id,)),
+            None,
+        )
 
         movie_file.write_bytes(b"movie")
+        execute(
+            "INSERT INTO items(library_id, source_path, file_name, size, mtime, parsed, match, status, "
+            "match_key, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                library_id,
+                "inbox/Movie/Movie.2023.1080p.mkv",
+                "Movie.2023.1080p.mkv",
+                5,
+                0,
+                dumps({"title": "Movie", "year": 2023, "media_type": "movie"}),
+                dumps({"tmdb_id": 1, "media_type": "movie", "title": "Movie", "year": 2023}),
+                "matched",
+                "movie:1",
+                now(),
+                now(),
+            ),
+        )
         refreshed_again = client.get(f"/api/libraries/{library_id}/works?refresh=1")
         expect("works refresh sees restored file", len(refreshed_again.json().get("works") or []), 1)
 

@@ -48,7 +48,6 @@ export function statusLabel(status: string): string {
     organized: "已整理",
     failed: "失败",
     ignored: "已忽略",
-    missing: "源缺失",
     queued: "排队中",
     running: "执行中",
     success: "已完成",

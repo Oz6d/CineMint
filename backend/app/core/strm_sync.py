@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import posixpath
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 from ..db import execute, loads, now, query_all, query_one
@@ -123,6 +124,16 @@ def _up_to_date(source_entry: Entry, target_entry: Entry) -> bool:
 # 会堵住整个同步队列）；大小一致且修改时间不早于源时直接视为已同步。
 MAX_CONTENT_READ_BYTES = 512 * 1024
 
+# 每轮最多处理的队列条目数，避免唤醒大量旧 recheck 时压垮 OpenList。
+MAX_ROWS_PER_TICK = 20
+# 单条记录连续失败后的内存退避（秒），不写库。
+_retry_after: dict[int, float] = {}
+_retry_lock = threading.Lock()
+
+
+class ContentCompareError(Exception):
+    """读取网盘文件内容失败，无法比对；不应当成「内容不同」生成副本。"""
+
 
 def _same_content(source: FileSource, source_entry: Entry, target_entry: Entry) -> bool:
     """同名策略为 (1) 时用来判断目标是否已经是同样内容，避免重复生成副本。"""
@@ -132,8 +143,8 @@ def _same_content(source: FileSource, source_entry: Entry, target_entry: Entry) 
         # 小文件读全文精确比对（测试与 .strm / .nfo 等常见文件都走这里）。
         try:
             return source.read(source_entry.path) == source.read(target_entry.path)
-        except (SourceError, OSError):
-            return False
+        except (SourceError, OSError) as exc:
+            raise ContentCompareError(f"读取文件内容失败：{exc}") from exc
     # 大文件不通过网盘读全文（OpenList / WebDAV 读几 MB 可能要几十秒，会堵住队列）；
     # 仅当两边都有修改时间且目标不比源旧时视为已同步。
     if source_entry.mtime and target_entry.mtime:
@@ -240,35 +251,39 @@ def sync_one(
             return "done", "；".join(errors)[:800], removed
         return "waiting", "", 0
 
-    for entry in candidates:
-        previous = existing.get(entry.name)
-        destination = entry.name
-        if previous is not None:
-            if policy == "skip":
-                continue
-            if policy == "overwrite":
-                if not force and _up_to_date(entry, previous):
+    try:
+        for entry in candidates:
+            previous = existing.get(entry.name)
+            destination = entry.name
+            if previous is not None:
+                if policy == "skip":
                     continue
-            else:
-                if _has_same_content(source, entry, existing, entry.name):
-                    continue
-                destination = _next_free_name(set(existing), entry.name)
-                if not destination:
-                    errors.append(f"{entry.name}: 目标重名过多")
-                    continue
-        # 复制而不是移动：strm 库里的源文件保留，目标缺失或过期时能重新补。
-        try:
-            source.write(join(target_dir, destination), source.read(entry.path))
-            existing[destination] = Entry(
-                name=destination,
-                path=join(target_dir, destination),
-                is_dir=False,
-                size=entry.size,
-                mtime=entry.mtime,
-            )
-            copied += 1
-        except (SourceError, OSError) as exc:
-            errors.append(f"{entry.name}: {exc}")
+                if policy == "overwrite":
+                    if not force and _up_to_date(entry, previous):
+                        continue
+                else:
+                    if _has_same_content(source, entry, existing, entry.name):
+                        continue
+                    destination = _next_free_name(set(existing), entry.name)
+                    if not destination:
+                        errors.append(f"{entry.name}: 目标重名过多")
+                        continue
+            # 复制而不是移动：strm 库里的源文件保留，目标缺失或过期时能重新补。
+            try:
+                source.write(join(target_dir, destination), source.read(entry.path))
+                existing[destination] = Entry(
+                    name=destination,
+                    path=join(target_dir, destination),
+                    is_dir=False,
+                    size=entry.size,
+                    mtime=entry.mtime,
+                )
+                copied += 1
+            except (SourceError, OSError) as exc:
+                errors.append(f"{entry.name}: {exc}")
+    except ContentCompareError as exc:
+        # 读不到内容就不做「同名不同内容」判断，绝不生成 (1) 副本。
+        return "error", f"无法比对内容，跳过本条：{exc}", 0
     changes = copied + removed
     if errors and not changes:
         return "error", "；".join(errors)[:800], 0
@@ -407,6 +422,17 @@ def process_pending(limit: int = 200) -> dict[str, int]:
     stats = {"done": 0, "waiting": 0, "failed": 0}
     sources: dict[int, FileSource | SourceError] = {}
     completed_libraries: set[int] = set()
+    now = time.monotonic()
+    with _retry_lock:
+        selected = []
+        for row in rows:
+            if len(selected) >= MAX_ROWS_PER_TICK:
+                break
+            if row["queue_status"] == "pending":
+                selected.append(row)  # pending 始终优先
+            elif now >= _retry_after.get(row["id"], 0):
+                selected.append(row)
+    rows = selected
     for row in rows:
         if not int(row["strm_sync_enabled"] or 0):
             _mark(row["id"], "failed", "strm 同步已关闭")
@@ -417,6 +443,7 @@ def process_pending(limit: int = 200) -> dict[str, int]:
             stats["failed"] += 1
             continue
         previous_attempts = int(row["attempts"] or 0)
+        original = str(row["queue_status"] or "pending")
         # 只有整理后的第一次复制按「覆盖」强制写入；后续复查只在源更新时再复制。
         force_now = bool(row["force"]) and previous_attempts == 0
         naming = loads(row["naming"], {}) or {}
@@ -429,13 +456,20 @@ def process_pending(limit: int = 200) -> dict[str, int]:
                 row["relative_dir"],
                 row["file_stem"],
                 collision=str(naming.get("collision") or ""),
-                delete_missing=bool(row["strm_delete_missing"]),
+                # 恢复期复查不执行元数据删除，只有首次复制才允许清理。
+                delete_missing=bool(row["strm_delete_missing"]) and original == "pending",
                 force=force_now,
             )
-        except SourceError as exc:
-            status, error = "error", f"文件源不可用：{exc}"
+        except Exception as exc:
+            status, error = "error", f"同步异常：{exc}"[:800]
         attempts = previous_attempts + 1
-        original = str(row["queue_status"] or "pending")
+        if status == "error":
+            backoff = min(60 * (2 ** min(max(attempts - 1, 0), 5)), 3600)
+            with _retry_lock:
+                _retry_after[row["id"]] = time.monotonic() + backoff
+        else:
+            with _retry_lock:
+                _retry_after.pop(row["id"], None)
         if status == "done":
             if bool(row["force"]) and attempts <= FORCE_RECHECK_ATTEMPTS:
                 # 复制成功后继续观察一小段时间，strm 生成器刷新后能自动再覆盖一次。

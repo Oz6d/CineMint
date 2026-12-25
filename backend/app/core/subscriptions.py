@@ -876,7 +876,7 @@ def run_subscription(subscription: dict[str, Any], run_id: int) -> dict[str, Any
                     hooks,
                     root_path=openlist_staging,
                     scope=openlist_staging,
-                    mark_missing=False,
+                    prune_stale=False,
                     subscription_id=subscription_id,
                 )
                 items_by_path = {

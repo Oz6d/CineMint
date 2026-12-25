@@ -188,14 +188,17 @@ def _merge_context(parsed, folder):
     return parsed
 
 
-def _mark_stale(
+def _prune_stale(
     hooks: PipelineHooks,
     library_id: int,
     seen_paths: set[str],
     failed_dirs: list[str],
     scope: str,
 ) -> int:
-    """把本次扫描未出现、且所在目录没有临时读取失败的旧条目标记为丢失。"""
+    """删除本次扫描未出现、且所在目录没有临时读取失败的旧条目。
+
+    只删待处理状态，避免与整理/手动操作并发时误删已整理条目。
+    """
     stale = query_all(
         "SELECT id, source_path FROM items WHERE library_id=? "
         "AND status IN ('matched','review','unmatched','failed')",
@@ -204,7 +207,7 @@ def _mark_stale(
     # 扫描根目录临时不可读时无法判断文件是否存在，本次不做清理。
     if "" in failed_dirs or (scope and scope in failed_dirs):
         return 0
-    missing = 0
+    removed = 0
     for row in stale:
         path = row["source_path"]
         if scope and not _path_under(path, scope):
@@ -214,26 +217,29 @@ def _mark_stale(
         if any(_path_under(path, directory) for directory in failed_dirs):
             continue
         execute(
-            "UPDATE items SET status='missing', updated_at=? WHERE id=?",
-            (now(), row["id"]),
+            "DELETE FROM items WHERE id=? "
+            "AND status IN ('matched','review','unmatched','failed')",
+            (row["id"],),
         )
-        missing += 1
-    if missing:
-        hooks.log(f"{missing} 个旧条目在源目录中已不存在，标记为丢失", "warn")
-    return missing
+        removed += 1
+    if removed:
+        hooks.log(f"{removed} 个旧条目在源目录中已不存在，已移除", "warn")
+    return removed
 
 
 def _refresh_cached_dir(
     source_row: dict[str, Any], path: str, hooks: PipelineHooks
-) -> None:
+) -> bool:
     """扫描前让 OpenList 回源刷新目录缓存，避免扫描到旧目录。"""
     if not path:
-        return
+        return False
     try:
         if refresh_directory(source_row, path):
             hooks.log(f"已刷新 OpenList 目录缓存：{path}")
+            return True
     except OpenListError as exc:
         hooks.log(f"OpenList 刷新目录失败：{exc}", "warn")
+    return False
 
 
 def _refresh_dir_quietly(source_row: dict[str, Any] | None, path: str) -> bool:
@@ -252,7 +258,7 @@ def scan_library(
     *,
     root_path: str | None = None,
     scope: str | None = None,
-    mark_missing: bool = True,
+    prune_stale: bool = True,
     subscription_id: int | None = None,
     refresh_cache: bool = False,
 ) -> dict[str, Any]:
@@ -268,8 +274,9 @@ def scan_library(
     scan_root = root_path if root_path is not None else (library["root_path"] or "")
     stale_scope = scan_root if scope is None else scope
     library_name = library["name"]
+    refreshed_dirs: dict[str, bool] = {}
     if refresh_cache:
-        _refresh_cached_dir(source_row, scan_root, hooks)
+        refreshed_dirs[_normalize(scan_root)] = _refresh_cached_dir(source_row, scan_root, hooks)
     hooks.log(f"开始扫描「{library_name}」" + (f"（{scan_root}）" if root_path is not None else ""))
 
     min_size_mb = float(get_setting("min_size_mb", 10) or 0)
@@ -280,7 +287,6 @@ def scan_library(
     queue_dirs: list[tuple[str, int]] = [(scan_root, 0)]
     visited = 0
     dirs_read = 0
-    refreshed_dirs: dict[str, bool] = {}
     missing_dirs = 0
     failed_dirs: list[str] = []
     seen_paths: set[str] = set()
@@ -292,12 +298,14 @@ def scan_library(
         if depth > 8:
             continue
         dirs_read += 1
-        # 先刷新该目录的 OpenList 缓存，再 list 拿最新列表
-        try:
-            refresh_directory(source_row, current)
-            refreshed_dirs[_normalize(current)] = True
-        except OpenListError:
-            refreshed_dirs[_normalize(current)] = False  # 刷新失败：该目录禁止按旧缓存删文件
+        # 每个目录在一次扫描内只刷新一次（列目录前），再 list 拿最新列表
+        key = _normalize(current)
+        if key not in refreshed_dirs:
+            try:
+                refresh_directory(source_row, current)
+                refreshed_dirs[key] = True
+            except OpenListError:
+                refreshed_dirs[key] = False  # 刷新失败：该目录禁止按旧缓存删文件
         try:
             entries = source.list(current)
         except SourceNotFound as exc:
@@ -309,11 +317,6 @@ def scan_library(
             failed_dirs.append(current)
             hooks.log(f"跳过目录 {current or '/'}: {exc}", "warn")
             entries = []
-        # 刷新该目录的 OpenList 缓存，拿最新列表
-        try:
-            refresh_directory(source_row, current)
-        except OpenListError:
-            pass  # 刷新失败不影响扫描
         for entry in entries:
             visited += 1
             if entry.is_dir:
@@ -357,9 +360,9 @@ def scan_library(
     hooks.log(f"扫描到 {total} 个视频文件（共检查 {visited} 个条目）")
 
     if not total:
-        missing = (
-            _mark_stale(hooks, library_id, seen_paths, failed_dirs, stale_scope)
-            if mark_missing
+        removed = (
+            _prune_stale(hooks, library_id, seen_paths, failed_dirs, stale_scope)
+            if prune_stale
             else 0
         )
         result = {
@@ -368,7 +371,7 @@ def scan_library(
                 "matched": 0,
                 "review": 0,
                 "unmatched": 0,
-                "missing": missing,
+                "removed": removed,
                 "visited": visited,
                 "dirs": dirs_read,
             },
@@ -550,8 +553,6 @@ def scan_library(
             season = _int_or_none(merged.get("season"))
             episode = _int_or_none(merged.get("episode"))
             restored_status = existing["status"]
-            if restored_status == "missing":
-                restored_status = "matched" if existing.get("match") else "review"
             execute(
                 "UPDATE items SET size=?, mtime=?, parsed=?, file_name=?, status=?, "
                 "season=?, episode=?, version=?, version_label=?, "
@@ -648,9 +649,9 @@ def scan_library(
         progress = 2 + (index / total) * 96
         hooks.update(progress=round(progress, 1), done=index, stats=dumps(dict(stats)))
 
-    missing = (
-        _mark_stale(hooks, library_id, seen_paths, failed_dirs, stale_scope)
-        if mark_missing
+    removed = (
+        _prune_stale(hooks, library_id, seen_paths, failed_dirs, stale_scope)
+        if prune_stale
         else 0
     )
 
@@ -658,7 +659,7 @@ def scan_library(
         "UPDATE libraries SET last_scan_at=?, updated_at=? WHERE id=?",
         (now(), now(), library_id),
     )
-    stats["missing"] = missing
+    stats["removed"] = removed
     stats["visited"] = visited
     stats["dirs"] = dirs_read
     result_stats = dict(stats)

@@ -21,6 +21,7 @@ MAX_ENTRIES = 2000
 
 _lock = threading.Lock()
 _cache: dict[tuple[int, str], tuple[float, set[str] | None]] = {}
+_inflight: dict[tuple[int, str], threading.Event] = {}
 
 
 def _prune(now: float) -> None:
@@ -38,25 +39,43 @@ def get_listing(
     *,
     ttl: float = TTL_SECONDS,
 ) -> set[str] | None:
-    """返回缓存的目录文件名列表；失败时返回 None（不缓存异常本身）。"""
+    """返回缓存的目录文件名列表；失败时返回 None（不缓存异常本身）。
+
+    同一 (library_id, path) 同时只执行一次 loader，其余调用等待共享结果；
+    TTL 从本次列目录完成时刻开始计算，避免慢网盘下缓存刚写入就过期。
+    """
     key = (library_id, path)
-    now = time.monotonic()
-    with _lock:
-        hit = _cache.get(key)
-        if hit and hit[0] > now:
-            return hit[1]
-
-    try:
-        names = loader()
-        expires_at = now + ttl
-    except Exception:
-        names = None
-        expires_at = now + FAILURE_TTL_SECONDS
-
-    with _lock:
-        _prune(now)
-        _cache[key] = (expires_at, names)
-    return names
+    while True:
+        with _lock:
+            now = time.monotonic()
+            hit = _cache.get(key)
+            if hit and hit[0] > now:
+                return hit[1]
+            event = _inflight.get(key)
+            leader = event is None
+            if leader:
+                event = threading.Event()
+                _inflight[key] = event
+        if not leader:
+            assert event is not None
+            event.wait()
+            continue
+        try:
+            try:
+                names = loader()
+                expires_at = time.monotonic() + ttl
+            except Exception:
+                names = None
+                expires_at = time.monotonic() + FAILURE_TTL_SECONDS
+            with _lock:
+                _prune(time.monotonic())
+                _cache[key] = (expires_at, names)
+            return names
+        finally:
+            with _lock:
+                _inflight.pop(key, None)
+                if event is not None:
+                    event.set()
 
 
 def invalidate_library(library_id: int) -> None:

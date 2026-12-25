@@ -867,7 +867,7 @@ def run_rss_subscription(subscription: dict[str, Any], run_id: int) -> dict[str,
                     hooks,
                     root_path=staging,
                     scope=staging,
-                    mark_missing=False,
+                    prune_stale=False,
                     subscription_id=subscription_id,
                 )
                 item_ids = [item["id"] for item in scan_result.get("items", [])]

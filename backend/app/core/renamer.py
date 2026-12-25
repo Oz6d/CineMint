@@ -151,8 +151,8 @@ def build_rename_plan(
     if status == "organized":
         plan.error = "已整理条目不支持仅重命名"
         return plan
-    if status in {"ignored", "missing"}:
-        plan.error = "该条目已忽略或源文件缺失"
+    if status == "ignored":
+        plan.error = "该条目已忽略"
         return plan
 
     extension = posixpath.splitext(source_path)[1] or ".mkv"

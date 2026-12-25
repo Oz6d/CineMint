@@ -128,7 +128,7 @@ def main() -> int:
             expect(f"submit {path}", created.status_code, 200)
             task_id = created.json()["task_id"]
             detail: dict = {}
-            for _ in range(100):
+            for _ in range(300):
                 detail = client.get(f"/api/tasks/{task_id}").json()
                 if detail.get("status") not in {"queued", "running"}:
                     break

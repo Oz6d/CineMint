@@ -58,7 +58,6 @@ const STATUS_TONES: Record<string, "slate" | "mint" | "sky" | "amber" | "rose" |
   organized: "mint",
   failed: "rose",
   ignored: "slate",
-  missing: "rose",
   queued: "slate",
   running: "sky",
   success: "mint",

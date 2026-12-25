@@ -59,13 +59,12 @@ import {
 } from "../components/ui";
 import { formatSize, formatTime, seasonEpisode } from "../lib/format";
 
-type Tab = "works" | "review" | "files" | "organized";
+type Tab = "works" | "review" | "files" | "organized" | "ignored";
 
 type ItemListPayload = {
   total: number;
   items: MediaItem[];
   checked?: number;
-  hidden_missing?: number;
   unverified?: number;
 };
 
@@ -110,6 +109,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "works", label: "海报墙" },
   { key: "review", label: "待确认" },
   { key: "organized", label: "已整理" },
+  { key: "ignored", label: "已忽略" },
   { key: "files", label: "全部文件" },
 ];
 
@@ -173,12 +173,13 @@ export default function LibraryDetailPage() {
       ? `/api/libraries/${libraryId}/source-items?limit=2000`
       : tab === "review" || tab === "organized"
         ? `/api/libraries/${libraryId}/items?limit=500&status=${statusFilter}`
+        : tab === "ignored"
+          ? `/api/libraries/${libraryId}/items?limit=500&status=ignored`
         : null;
   const { data: itemData, reload: reloadItems } = useAsync<ItemListPayload>(itemQuery, [tab, filesView]);
   const { data: workData, loading: worksLoading, reload: reloadWorks } = useAsync<{
     works: Work[];
     unmatched: number;
-    hidden_missing?: number;
     unverified?: number;
     error?: string;
   }>(tab === "works" ? `/api/libraries/${libraryId}/works` : null, [tab]);
@@ -610,7 +611,7 @@ export default function LibraryDetailPage() {
             { label: "作品", value: library.counts.works },
             {
               label: "待整理文件",
-              value: library.counts.total - library.counts.organized - library.counts.missing,
+              value: library.counts.total - library.counts.organized,
             },
             { label: "已整理", value: library.counts.organized, tone: "text-mint-400" },
             { label: "待确认", value: library.counts.review, tone: "text-amber-300" },
@@ -791,6 +792,53 @@ export default function LibraryDetailPage() {
             />
           )
         ) : null
+      ) : tab === "ignored" ? (
+        items.length === 0 ? (
+          <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-10 text-center text-xs text-slate-500">
+            没有已忽略的文件。
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {items.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center gap-3 rounded-xl border border-white/[0.05] bg-white/[0.02] px-3.5 py-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-medium text-slate-200" title={item.file_name}>
+                    {item.file_name}
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-slate-500" title={item.source_path}>
+                    {item.source_path}
+                  </div>
+                  {item.error ? (
+                    <div className="mt-1 truncate text-[11px] text-amber-300/80" title={item.error}>
+                      {item.error}
+                    </div>
+                  ) : null}
+                </div>
+                <Button
+                  className="px-2 py-1 text-[11px]"
+                  onClick={() => setOpenItem(item)}
+                >
+                  <Eye size={12} /> 详情
+                </Button>
+                <Button
+                  className="px-2 py-1 text-[11px]"
+                  onClick={async () => {
+                    await api.post(`/api/items/${item.id}/restore`);
+                    toast.success("已恢复该文件");
+                    reloadItems();
+                    reloadWorks();
+                    reloadLibrary();
+                  }}
+                >
+                  <Undo2 size={12} /> 取消忽略
+                </Button>
+              </div>
+            ))}
+          </div>
+        )
       ) : (
         <ItemsTable
           items={items}
@@ -3781,4 +3829,3 @@ function NamingModal({
     </Modal>
   );
 }
-

@@ -397,11 +397,8 @@ export default function LibraryDetailPage() {
 
   const openCorrection = (entries: BatchItem[], mode: BatchMode = "offset") => {
     if (!entries.length) return;
-    const ordered = [...entries].sort(
-      (a, b) =>
-        (a.season ?? 0) - (b.season ?? 0) ||
-        (a.episode ?? 0) - (b.episode ?? 0) ||
-        a.file_name.localeCompare(b.file_name),
+    const ordered = [...entries].sort((a, b) =>
+      a.file_name.localeCompare(b.file_name, "zh-Hans-CN", { numeric: true, sensitivity: "base" }),
     );
     setCorrectItems(ordered);
     setCorrectMode(mode);

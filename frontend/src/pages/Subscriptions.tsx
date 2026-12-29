@@ -786,12 +786,29 @@ export default function SubscriptionsPage() {
 
   const openEdit = (sub: Subscription) => {
     setEditing(sub);
-    setForm(formFromSubscription(sub));
+    const initial = formFromSubscription(sub);
+    setForm(initial);
     setPreview(null);
     setPickerOpen(false);
     setSharePickerOpen(false);
     setImportReport(null);
     setFormOpen(true);
+    // 旧配置只有 ID 没有名称时，自动补查作品名，避免大字只显示 ID。
+    if (initial.forced_tmdb_id && !initial.forced_title) {
+      api
+        .get<{ title?: string }>(
+          `/api/items/tmdb/${initial.forced_media_type}/${initial.forced_tmdb_id}`,
+        )
+        .then((detail) => {
+          if (!detail?.title) return;
+          setForm((current) =>
+            current.forced_tmdb_id === initial.forced_tmdb_id && !current.forced_title
+              ? { ...current, forced_title: String(detail.title) }
+              : current,
+          );
+        })
+        .catch(() => {});
+    }
   };
 
   const patch = (values: Partial<SubForm>) =>
@@ -1974,8 +1991,16 @@ export default function SubscriptionsPage() {
                     {form.forced_media_type === "movie" ? "电影" : "剧集"}
                   </Badge>
                   <span className="min-w-0 flex-1 truncate text-xs text-slate-200">
-                    {form.forced_title || `TMDb #${form.forced_tmdb_id}`}
-                    <span className="ml-1.5 text-[10px] text-slate-500">#{form.forced_tmdb_id}</span>
+                    {form.forced_title ? (
+                      <>
+                        {form.forced_title}
+                        <span className="ml-1.5 text-[10px] text-slate-500">
+                          #{form.forced_tmdb_id}
+                        </span>
+                      </>
+                    ) : (
+                      `TMDb #${form.forced_tmdb_id}`
+                    )}
                   </span>
                   <Button
                     className="px-2 py-1 text-[11px]"

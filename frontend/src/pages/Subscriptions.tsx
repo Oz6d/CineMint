@@ -46,6 +46,7 @@ import {
 } from "../components/ui";
 import CloudFolderPicker from "../components/CloudFolderPicker";
 import QuarkSharePicker from "../components/QuarkSharePicker";
+import { TmdbPickerModal, type TmdbPick } from "../components/TmdbPickerModal";
 
 type SubType = "quark" | "rss";
 type DetailTab = "runs" | "entries";
@@ -127,6 +128,7 @@ interface SubForm {
   spec_tags: string;
   forced_tmdb_id: string;
   forced_media_type: "tv" | "movie";
+  forced_title: string;
   deadline: string;
   schedule_mode: "interval" | "cron";
   interval_minutes: number;
@@ -218,6 +220,7 @@ function emptyForm(type: SubType = "quark", libraryId = 0): SubForm {
     spec_tags: "",
     forced_tmdb_id: "",
     forced_media_type: "tv",
+    forced_title: "",
     deadline: "",
     schedule_mode: "interval",
     interval_minutes: 60,
@@ -275,6 +278,7 @@ function formFromSubscription(sub: Subscription): SubForm {
       : String(config.spec_tags || ""),
     forced_tmdb_id: config.forced_tmdb_id ? String(config.forced_tmdb_id) : "",
     forced_media_type: config.forced_media_type === "movie" ? "movie" : "tv",
+    forced_title: String(config.forced_title || ""),
     collision: ["suffix", "skip", "overwrite"].includes(String(config.collision))
       ? (String(config.collision) as CollisionChoice)
       : "inherit",
@@ -316,7 +320,11 @@ function buildConfig(form: SubForm): Record<string, unknown> {
   const forcedId = Number(form.forced_tmdb_id.trim());
   const forced =
     form.forced_tmdb_id.trim() && Number.isInteger(forcedId) && forcedId > 0
-      ? { forced_tmdb_id: forcedId, forced_media_type: form.forced_media_type }
+      ? {
+          forced_tmdb_id: forcedId,
+          forced_media_type: form.forced_media_type,
+          forced_title: form.forced_title,
+        }
       : {};
   if (form.type === "rss") {
     return {
@@ -710,6 +718,7 @@ export default function SubscriptionsPage() {
   const [preview, setPreview] = useState<SubscriptionPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [tmdbPickerOpen, setTmdbPickerOpen] = useState(false);
   const [sharePickerOpen, setSharePickerOpen] = useState(false);
   const [actingId, setActingId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Subscription | null>(null);
@@ -1957,26 +1966,37 @@ export default function SubscriptionsPage() {
             <Field
               label="固定匹配到作品（可选）"
               className="mb-3"
-              hint="填写 TMDb ID 后，本订阅转存的文件直接绑定到这部作品，不再依赖文件名识别；季集号仍从文件名解析。适合一个订阅只追一部作品、或不同发布组命名差异大的情况。"
+              hint="搜索并选择作品后，本订阅转存的文件直接绑定到这部作品，不再依赖文件名识别；季集号仍从文件名解析。留空则自动识别。"
             >
-              <div className="flex gap-2">
-                <Select
-                  className="w-28"
-                  value={form.forced_media_type}
-                  onChange={(event) =>
-                    patch({ forced_media_type: event.target.value as "tv" | "movie" })
-                  }
-                >
-                  <option value="tv">剧集</option>
-                  <option value="movie">电影</option>
-                </Select>
-                <Input
-                  className="flex-1"
-                  value={form.forced_tmdb_id}
-                  onChange={(event) => patch({ forced_tmdb_id: event.target.value })}
-                  placeholder="例如 312359（留空则自动识别）"
-                />
-              </div>
+              {form.forced_tmdb_id ? (
+                <div className="flex items-center gap-2 rounded-lg border border-mint-500/30 bg-mint-500/[0.06] px-3 py-2">
+                  <Badge tone={form.forced_media_type === "movie" ? "mint" : "sky"}>
+                    {form.forced_media_type === "movie" ? "电影" : "剧集"}
+                  </Badge>
+                  <span className="min-w-0 flex-1 truncate text-xs text-slate-200">
+                    {form.forced_title || `TMDb #${form.forced_tmdb_id}`}
+                    <span className="ml-1.5 text-[10px] text-slate-500">#{form.forced_tmdb_id}</span>
+                  </span>
+                  <Button
+                    className="px-2 py-1 text-[11px]"
+                    onClick={() => setTmdbPickerOpen(true)}
+                  >
+                    重新选择
+                  </Button>
+                  <Button
+                    className="px-2 py-1 text-[11px]"
+                    onClick={() =>
+                      patch({ forced_tmdb_id: "", forced_media_type: "tv", forced_title: "" })
+                    }
+                  >
+                    清除
+                  </Button>
+                </div>
+              ) : (
+                <Button onClick={() => setTmdbPickerOpen(true)}>
+                  <Plus size={14} /> 搜索并选择作品
+                </Button>
+              )}
             </Field>
             <div className="space-y-2.5">
               <Switch
@@ -2334,6 +2354,19 @@ export default function SubscriptionsPage() {
         onClose={() => {
           if (!actingId) setDeleteTarget(null);
         }}
+      />
+
+      <TmdbPickerModal
+        open={tmdbPickerOpen}
+        initialType={form.forced_tmdb_id ? form.forced_media_type : "tv"}
+        onClose={() => setTmdbPickerOpen(false)}
+        onPick={(pick: TmdbPick) =>
+          patch({
+            forced_tmdb_id: String(pick.tmdb_id),
+            forced_media_type: pick.media_type,
+            forced_title: pick.title,
+          })
+        }
       />
     </div>
   );

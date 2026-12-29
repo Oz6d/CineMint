@@ -456,6 +456,7 @@ def normalize_config(raw: Any, name: str) -> dict[str, Any]:
         "spec_tags": spec_tags,
         "forced_tmdb_id": forced_tmdb_id,
         "forced_media_type": forced_media_type,
+        "forced_title": str(data.get("forced_title") or "").strip()[:200],
     }
 
 

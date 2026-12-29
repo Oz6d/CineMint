@@ -125,6 +125,8 @@ interface SubForm {
   replace_duplicates: boolean;
   collision: CollisionChoice;
   spec_tags: string;
+  forced_tmdb_id: string;
+  forced_media_type: "tv" | "movie";
   deadline: string;
   schedule_mode: "interval" | "cron";
   interval_minutes: number;
@@ -214,6 +216,8 @@ function emptyForm(type: SubType = "quark", libraryId = 0): SubForm {
     replace_duplicates: false,
     collision: "inherit",
     spec_tags: "",
+    forced_tmdb_id: "",
+    forced_media_type: "tv",
     deadline: "",
     schedule_mode: "interval",
     interval_minutes: 60,
@@ -269,6 +273,8 @@ function formFromSubscription(sub: Subscription): SubForm {
     spec_tags: Array.isArray(config.spec_tags)
       ? config.spec_tags.map(String).join(",")
       : String(config.spec_tags || ""),
+    forced_tmdb_id: config.forced_tmdb_id ? String(config.forced_tmdb_id) : "",
+    forced_media_type: config.forced_media_type === "movie" ? "movie" : "tv",
     collision: ["suffix", "skip", "overwrite"].includes(String(config.collision))
       ? (String(config.collision) as CollisionChoice)
       : "inherit",
@@ -307,6 +313,11 @@ function formFromSubscription(sub: Subscription): SubForm {
 }
 
 function buildConfig(form: SubForm): Record<string, unknown> {
+  const forcedId = Number(form.forced_tmdb_id.trim());
+  const forced =
+    form.forced_tmdb_id.trim() && Number.isInteger(forcedId) && forcedId > 0
+      ? { forced_tmdb_id: forcedId, forced_media_type: form.forced_media_type }
+      : {};
   if (form.type === "rss") {
     return {
       feed_urls: form.feed_urls
@@ -329,6 +340,7 @@ function buildConfig(form: SubForm): Record<string, unknown> {
         .split(/[,，;；\n]+/)
         .map((value) => value.trim())
         .filter(Boolean),
+      ...forced,
       ...(form.collision !== "inherit" ? { collision: form.collision } : {}),
     };
   }
@@ -352,6 +364,7 @@ function buildConfig(form: SubForm): Record<string, unknown> {
       .split(/[,，;；\n]+/)
       .map((value) => value.trim())
       .filter(Boolean),
+    ...forced,
     ...(form.collision !== "inherit" ? { collision: form.collision } : {}),
   };
 }
@@ -1940,6 +1953,30 @@ export default function SubscriptionsPage() {
                 onChange={(event) => patch({ spec_tags: event.target.value })}
                 placeholder="1080p,AAC,WEBRIP,BDrip,DV,DC"
               />
+            </Field>
+            <Field
+              label="固定匹配到作品（可选）"
+              className="mb-3"
+              hint="填写 TMDb ID 后，本订阅转存的文件直接绑定到这部作品，不再依赖文件名识别；季集号仍从文件名解析。适合一个订阅只追一部作品、或不同发布组命名差异大的情况。"
+            >
+              <div className="flex gap-2">
+                <Select
+                  className="w-28"
+                  value={form.forced_media_type}
+                  onChange={(event) =>
+                    patch({ forced_media_type: event.target.value as "tv" | "movie" })
+                  }
+                >
+                  <option value="tv">剧集</option>
+                  <option value="movie">电影</option>
+                </Select>
+                <Input
+                  className="flex-1"
+                  value={form.forced_tmdb_id}
+                  onChange={(event) => patch({ forced_tmdb_id: event.target.value })}
+                  placeholder="例如 312359（留空则自动识别）"
+                />
+              </div>
             </Field>
             <div className="space-y-2.5">
               <Switch

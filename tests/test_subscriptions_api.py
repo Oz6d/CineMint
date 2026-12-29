@@ -27,8 +27,9 @@ from quark_mock import MockQuarkServer  # noqa: E402
 import app.api.subscriptions as subscriptions_api  # noqa: E402
 from app.core.naming import DEFAULT_NAMING  # noqa: E402
 from app.core.quark import QuarkClient  # noqa: E402
-from app.core.rss import FeedItem, FeedResult  # noqa: E402
-from app.core.subscriptions import decode_config  # noqa: E402
+from app.core.matcher import normalize_forced_match  # noqa: E402
+from app.core.rss import FeedItem, FeedResult, normalize_config as normalize_rss_config  # noqa: E402
+from app.core.subscriptions import decode_config, normalize_config  # noqa: E402
 from app.db import dumps, execute, loads, now, query_one  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -1432,6 +1433,30 @@ def main() -> int:
         client.delete(f"/api/subscriptions/{blank_id}")
         client.delete(f"/api/subscriptions/{legacy_id}")
         client.delete(f"/api/subscriptions/{renamed_subscription_id}")
+
+        # 固定匹配作品配置：留空 / 合法 / 非法
+        expect("forced empty", normalize_forced_match({}), (None, "tv"))
+        expect(
+            "forced valid",
+            normalize_forced_match({"forced_tmdb_id": "312359", "forced_media_type": "tv"}),
+            (312359, "tv"),
+        )
+        try:
+            normalize_forced_match({"forced_tmdb_id": "abc"})
+            ok_bad = False
+        except ValueError:
+            ok_bad = True
+        expect("forced invalid id rejected", ok_bad, True)
+        quark_cfg = normalize_config(
+            {"share_url": SHARE_URL, "forced_tmdb_id": 312359, "forced_media_type": "tv"},
+            "测试",
+        )
+        expect("quark forced config", (quark_cfg["forced_tmdb_id"], quark_cfg["forced_media_type"]), (312359, "tv"))
+        rss_cfg = normalize_rss_config(
+            {"feed_urls": "https://example.com/rss", "forced_tmdb_id": 312359},
+            "测试",
+        )
+        expect("rss forced config", rss_cfg["forced_tmdb_id"], 312359)
 
     if passed != total:
         print(f"{passed}/{total} passed")

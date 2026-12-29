@@ -15,6 +15,7 @@ from typing import Any
 from ..db import dumps, execute, get_setting, loads, now, query_all, query_one
 from ..security import decrypt, encrypt
 from .library_guard import LIBRARY_LOCK_TIMEOUT, LibraryBusy, hold_library
+from .matcher import apply_forced_match_to_items, normalize_forced_match
 from .openlist import OpenListError, refresh_directory
 from .naming import COLLISION_POLICIES
 from .parser import VIDEO_EXTS, file_ext, parse_media_name
@@ -121,6 +122,10 @@ def normalize_config(raw: Any, name: str) -> dict[str, Any]:
     else:
         include_subdirs = bool(include_subdirs)
     spec_tags = split_spec_input(data.get("spec_tags"))
+    try:
+        forced_tmdb_id, forced_media_type = normalize_forced_match(data)
+    except ValueError as exc:
+        raise SubscriptionConfigError(str(exc)) from exc
     replace_duplicates = data.get("replace_duplicates", False)
     if isinstance(replace_duplicates, str):
         replace_duplicates = replace_duplicates.strip().lower() not in {
@@ -150,6 +155,8 @@ def normalize_config(raw: Any, name: str) -> dict[str, Any]:
         "include_subdirs": include_subdirs,
         "replace_duplicates": replace_duplicates,
         "spec_tags": spec_tags,
+        "forced_tmdb_id": forced_tmdb_id,
+        "forced_media_type": forced_media_type,
     }
 
 
@@ -891,6 +898,25 @@ def run_subscription(subscription: dict[str, Any], run_id: int) -> dict[str, Any
                     full_items = {row["id"]: row for row in rows}
                 else:
                     full_items = {}
+
+                forced_id, forced_type = normalize_forced_match(config)
+                if forced_id:
+                    forced_paths = {norm(entry.get("saved_path") or "") for entry in visible}
+                    scanned_by_id = {
+                        int(scanned["id"]): path for path, scanned in items_by_path.items()
+                    }
+                    forced_rows = [
+                        row
+                        for row in full_items.values()
+                        if scanned_by_id.get(int(row["id"])) in forced_paths
+                    ]
+                    applied_forced = apply_forced_match_to_items(
+                        forced_rows, forced_id, forced_type
+                    )
+                    if applied_forced:
+                        hooks.log(
+                            f"订阅固定匹配：{applied_forced} 个文件绑定到 {forced_type}:{forced_id}"
+                        )
 
                 # 订阅新增的剧集自动带上订阅里配置的规格，整理前写入条目
                 visible_ids = [

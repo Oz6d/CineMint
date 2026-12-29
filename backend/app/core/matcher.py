@@ -4,7 +4,7 @@ from typing import Any
 
 from ..db import dumps, execute, get_setting, loads, now, query_one
 from .metadata.ai import AIError, ai_available, parse_with_ai, pick_candidate
-from .metadata.tmdb import TMDBClient, TMDBError, normalize_candidate
+from .metadata.tmdb import TMDBClient, TMDBError, client_from_settings, normalize_candidate
 from .parser import ParsedName, normalize_title, parse_media_name, title_similarity
 
 # 过短的标题（如「Up」「It」）容易误伤其他作品，不参与别名学习。
@@ -456,3 +456,73 @@ def candidates_from_search(client: TMDBClient, query: str, media_type: str = "",
 
 def fallback_parse_folder(path: str) -> ParsedName:
     return parse_media_name(path.rsplit("/", 1)[-1] if path else "", is_dir=True)
+
+
+def normalize_forced_match(data: dict[str, Any]) -> tuple[int | None, str]:
+    """读取订阅 config 里的「固定匹配作品」设置；留空表示不强制绑定。"""
+    raw_id = data.get("forced_tmdb_id")
+    if raw_id in (None, "", 0, "0"):
+        return None, "tv"
+    try:
+        tmdb_id = int(raw_id)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("固定匹配 TMDb ID 无效") from exc
+    if tmdb_id <= 0:
+        raise ValueError("固定匹配 TMDb ID 无效")
+    media_type = str(data.get("forced_media_type") or "tv").strip().lower()
+    if media_type not in {"tv", "movie"}:
+        raise ValueError("固定匹配媒体类型无效")
+    return tmdb_id, media_type
+
+
+def apply_forced_match_to_items(
+    rows: list[dict[str, Any]],
+    tmdb_id: int,
+    media_type: str,
+    client: TMDBClient | None = None,
+) -> int:
+    """把订阅转存/扫描到的条目固定绑定到指定 TMDb 作品。
+
+    只改条目匹配结果，不写 match_aliases：别名库只由人工确认写入，
+    订阅的固定绑定是确定性的，每次运行都会重新保证结果一致。
+    """
+    if not rows:
+        return 0
+    client = client or client_from_settings()
+    try:
+        details = dict(client.details(tmdb_id, media_type))
+    except TMDBError as exc:
+        raise ValueError(f"固定匹配作品读取失败：{exc}") from exc
+    details["confidence"] = 1.0
+    details["manual"] = True
+    match_key = f"{media_type}:{tmdb_id}"
+    changed = 0
+    for row in rows:
+        parsed = loads(row.get("parsed"), {}) or {}
+        parsed["media_type"] = media_type
+        if media_type == "tv":
+            if parsed.get("season") is None:
+                parsed["season"] = 1
+            if parsed.get("episode") is None:
+                parsed["episode"] = 1
+        status = str(row.get("status") or "")
+        new_status = (
+            "matched" if status in {"matched", "review", "unmatched", "failed"} else status
+        )
+        execute(
+            "UPDATE items SET match=?, parsed=?, status=?, error=NULL, manual=1, "
+            "match_key=?, updated_at=? WHERE id=?",
+            (dumps(details), dumps(parsed), new_status, match_key, now(), row["id"]),
+        )
+        row.update(
+            {
+                "match": dumps(details),
+                "parsed": dumps(parsed),
+                "status": new_status,
+                "error": None,
+                "manual": 1,
+                "match_key": match_key,
+            }
+        )
+        changed += 1
+    return changed

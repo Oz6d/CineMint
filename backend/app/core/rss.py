@@ -18,6 +18,7 @@ from xml.etree import ElementTree
 import httpx
 
 from .cloud_paths import safe_save_subdir
+from .matcher import normalize_forced_match
 from .parser import file_ext, parse_media_name
 from .spec_tags import split_spec_input
 
@@ -422,6 +423,10 @@ def normalize_config(raw: Any, name: str) -> dict[str, Any]:
     if collision and collision not in ("suffix", "skip", "overwrite"):
         raise RssError("同名文件处理方式无效")
     spec_tags = split_spec_input(data.get("spec_tags"))
+    try:
+        forced_tmdb_id, forced_media_type = normalize_forced_match(data)
+    except ValueError as exc:
+        raise RssError(str(exc)) from exc
     replace_duplicates = data.get("replace_duplicates", False)
     if isinstance(replace_duplicates, str):
         replace_duplicates = replace_duplicates.strip().lower() not in {
@@ -449,6 +454,8 @@ def normalize_config(raw: Any, name: str) -> dict[str, Any]:
         "collision": collision,
         "replace_duplicates": replace_duplicates,
         "spec_tags": spec_tags,
+        "forced_tmdb_id": forced_tmdb_id,
+        "forced_media_type": forced_media_type,
     }
 
 

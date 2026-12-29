@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 from ..db import dumps, execute, loads, now, query_all, query_one
 from .cloud_paths import safe_save_subdir, staging_paths
 from .library_guard import LIBRARY_LOCK_TIMEOUT, LibraryBusy, hold_library
+from .matcher import apply_forced_match_to_items, normalize_forced_match
 from .openlist import OpenListError, refresh_directory
 from .p115 import P115Error
 from .p115_open import build_p115_client
@@ -878,6 +879,23 @@ def run_rss_subscription(subscription: dict[str, Any], run_id: int) -> dict[str,
                         f"SELECT * FROM items WHERE id IN ({placeholders})", tuple(item_ids)
                     )
                 assigned = _attribute_items(scannable, full_items, staging, before_ids)
+                forced_id, forced_type = normalize_forced_match(config)
+                if forced_id:
+                    forced_ids = {
+                        int(item["id"])
+                        for group in assigned.values()
+                        for item in group
+                    }
+                    forced_rows = [
+                        row for row in full_items if int(row["id"]) in forced_ids
+                    ]
+                    applied_forced = apply_forced_match_to_items(
+                        forced_rows, forced_id, forced_type
+                    )
+                    if applied_forced:
+                        hooks.log(
+                            f"订阅固定匹配：{applied_forced} 个文件绑定到 {forced_type}:{forced_id}"
+                        )
                 applied = apply_specs_to_rows(full_items, config.get("spec_tags"))
                 if applied:
                     hooks.log(f"为 {applied} 个新文件添加订阅规格")

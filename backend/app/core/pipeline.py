@@ -16,7 +16,7 @@ from typing import Any, Protocol
 from ..db import dumps, execute, get_setting, loads, now, query_all, query_one
 from . import emby
 from .attachment_links import load_attachment_links
-from .matcher import match_from_alias, match_item, record_alias
+from .matcher import match_from_alias, match_item
 from .metadata.tmdb import TMDBError, client_from_settings
 from .naming import DEFAULT_NAMING, DEFAULT_SCRAPE
 from .openlist import OpenListError, refresh_directory
@@ -512,12 +512,8 @@ def scan_library(
                 stats[status] += 1
                 if result.get("ai_error"):
                     hooks.log(f"[AI] {entry.name} 识别失败: {result['ai_error']}", "warn")
-                if result.get("source") in {"ai", "ai_pick"} and result.get("best"):
-                    # AI 确认过的标题也写入别名库，后续同目录新集可直接命中。
-                    try:
-                        record_alias(parsed, result["best"])
-                    except Exception:
-                        pass
+                # 自动识别 / AI 结果不写别名库：别名是置信度 1.0 的永久记忆，
+                # 只允许人工手动匹配 / 批量纠错写入，避免机器误判覆盖人工结论。
                 if result.get("ai"):
                     ai = result["ai"]
                     hooks.log(
